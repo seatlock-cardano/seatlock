@@ -23,9 +23,9 @@ SeatLock turns each registration into a **seat**: ADA locked in a Cardano script
 and released according to what happens at the event.
 
 > [!WARNING]
-> SeatLock is in development and has not been audited. The protocol is
-> specified, but its validators are not implemented yet: the code here is still
-> the `cardano-init` gift-card example. Do not use it with real funds.
+> SeatLock is in development and has not been audited. Its validators are written
+> and tested, but not deployed. The off-chain code is still the `cardano-init`
+> gift-card example. Do not use it with real funds.
 
 ## How it works
 

@@ -38,11 +38,12 @@ attendee who showed up their deposit.
 ## Assets
 
 - **Event NFT**: one token under the one-shot `event_nft` policy. It
-  authenticates the event record. Its policy id is the **event id**. It stays
+  authenticates the event record. Its policy id is the **event id**, and its
+  asset name is always `event`. It stays
   at the `event` script forever.
 - **Badge**: proof of attendance, minted under the `vault` script's own policy,
   so all events share one badge policy id. Asset name =
-  `blake2b_256(event_id ++ attendee)` (32 bytes), which ties the badge to one
+  `blake2b_256(event_id ++ attendee key hash)` (32 bytes), which ties the badge to one
   event and one attendee. An attendee has a badge if they hold **at least one**
   of this token; a larger quantity means nothing more.
 - **Seat value**: lovelace at the vault, `deposit + ticket_price` (free events
@@ -102,14 +103,16 @@ EventDatum {
 
 An `EventDatum` is **well-formed** if:
 
-- `organizer` is 28 bytes and `scanner_key` is 32 bytes
+- `organizer` and `beneficiary` hashes are 28 bytes, and `scanner_key` is 32
+  bytes
 - `deposit` is at least 2 ADA
 - `ticket_price` is 0 or at least 2 ADA
 - `event_start < event_end` and `event_start < claim_deadline`
 - `forfeit_fee_bps` and `revenue_fee_bps` are from 0 to 10000
 - `settle_delay` is not negative and `vesting_duration` is positive
 
-`event_nft` checks this when the event is created.
+`event_nft` checks this when the event is created, and that the record's output
+holds only ADA and the Event NFT, with no reference script.
 
 Redeemers:
 
@@ -121,8 +124,8 @@ Redeemers:
 Cancelling is possible only before `event_start` and check-in only after it, so
 no seat can be claimed from an event that is later cancelled.
 
-In both cases the output is at the same `event` script address and keeps at
-least the input's lovelace. `Cancelled` can never go back to `Active`.
+In both cases the output is at the same `event` script address, keeps at least
+the input's lovelace and has no reference script. `Cancelled` can never go back to `Active`.
 
 An event record is never closed. Claims, sweeps, refunds and settlements all
 read it, so removing it would lock every remaining seat and all unsettled
@@ -147,7 +150,7 @@ Datum, one type with two constructors:
 
 ```
 VaultDatum {
-  SeatDatum { event_id: PolicyId, attendee: VerificationKeyHash }
+  SeatDatum { event_id: PolicyId, attendee: Address }
   RevenueDatum { event_id: PolicyId, seat: OutputReference }  -- the seat it came from
 }
 ```
@@ -155,14 +158,22 @@ VaultDatum {
 `Claim`, `Sweep` and `Refund` spend only a `SeatDatum`; `Settle` spends only a
 `RevenueDatum`.
 
-A seat is **well-formed** if it holds exactly `deposit + ticket_price` lovelace
-and no other assets. The datum does not record an amount, so nothing can
+`attendee` is the full address, including its stake part. Payouts must match it
+exactly: otherwise whoever submits the transaction could attach their own stake
+key, and many wallets would not show the attendee the money. Only an attendee
+with a payment key, not a script, can check in.
+
+A seat is **well-formed** if it holds exactly `deposit + ticket_price` lovelace,
+no other assets and no reference script. The datum does not record an amount, so nothing can
 disagree with what is locked. A malformed seat is not a valid registration: it
 can only be refunded, and the app must not count it.
 
 An output is **tagged** when its inline datum identifies the seat being spent:
 `own_out_ref` itself, or a `RevenueDatum` with that seat's `event_id` and
-`seat = own_out_ref`.
+`seat = own_out_ref`. An output that would carry 0 lovelace is not required.
+
+A `RevenueDatum` output must be at the vault address with no stake part, and
+hold only ADA and no reference script, so nobody can make it costly to settle.
 
 Redeemers:
 
@@ -180,7 +191,7 @@ The scanner signs exactly these 91 bytes, joined in this order:
 | Field | Bytes |
 |---|---|
 | `event_id` | 28 |
-| `attendee` | 28 |
+| `attendee` payment key hash | 28 |
 | Seat's transaction id | 32 |
 | Seat's output index, big-endian | 2 |
 | `mint_badge`: `01` for `True`, `00` for `False` | 1 |
@@ -190,7 +201,7 @@ On-chain and off-chain tests must both accept this example, and reject it with
 
 ```
 event_id      aa repeated 28 times
-attendee      bb repeated 28 times
+attendee key  bb repeated 28 times
 transaction   cc repeated 32 times
 output index  259 (0103)
 mint_badge    True (01)
