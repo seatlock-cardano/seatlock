@@ -1,0 +1,27 @@
+name: Bug report
+description: Something does not work as the spec or docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Could this put funds at risk?** Do not file it here. [Report it privately](https://github.com/seatlock-cardano/seatlock/security/advisories/new)."
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [On-chain, Off-chain, Devnet, Documentation, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the network and a transaction hash if there is one. Never paste a mnemonic or API key.
+    validations:
+      required: true

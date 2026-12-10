@@ -2,6 +2,12 @@
   "name": "seatlock-off-chain",
   "version": "0.0.0",
   "description": "Off-chain GiftCard + contracts-library Settings bindings for seatlock — importable as a library",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/seatlock-cardano/seatlock.git",
+    "directory": "off-chain"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
