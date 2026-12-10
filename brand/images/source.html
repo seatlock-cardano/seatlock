@@ -1,0 +1,126 @@
+<!doctype html>
+<!--
+  Source for the PNGs in this folder. Open with ?panel=<name>&theme=<light|dark>.
+  Run ./render.sh to export them all. Needs Google Chrome and internet access.
+-->
+<html lang="en">
+<meta charset="utf-8">
+<title>SeatLock images</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&display=block">
+<style>
+  :root { --blue:#0033ad; --red:#ff5553; --ink:#13151d; --bg:#f5f7fc; --card:#fff; --line:#cfd6e6; --muted:#566075; --wire:#7d89a3; --accent:#0033ad }
+  .dark { --ink:#f3f5fa; --bg:#161b26; --card:#202737; --line:#364056; --muted:#a9b4ca; --wire:#8592ad; --accent:#9db8ff }
+  * { box-sizing:border-box; margin:0 }
+  html, body { background:transparent }
+  body { font-family:"DM Sans",sans-serif; color:var(--ink); -webkit-font-smoothing:antialiased }
+  section { display:none; position:relative; overflow:hidden }
+  section > svg.wires { position:absolute; inset:0; width:100%; height:100% }
+
+  /* Banner and social card */
+  .hero { background:var(--blue); color:#fff }
+  #banner { width:1280px; height:400px; border-radius:24px }
+  #social { width:1280px; height:640px }
+  .copy { position:absolute; left:80px; top:50%; transform:translateY(-50%); width:660px }
+  .copy img { display:block; width:232px; margin-left:-9px }
+  .copy h1 { font-size:52px; line-height:1.08; letter-spacing:-.025em; font-weight:700; margin-top:34px }
+  .copy p { font-size:23px; line-height:1.4; color:#d3defa; margin-top:18px }
+  #social .copy img { width:290px }
+  #social .copy h1 { font-size:68px; margin-top:52px }
+  #social .copy p { font-size:29px; margin-top:26px; width:560px }
+  .art { position:absolute; right:60px; top:50%; width:440px; height:340px; margin-top:-170px }
+  #social .art { transform:scale(1.14); transform-origin:100% 50%; right:50px }
+
+  /* Diagrams */
+  .diagram { width:1000px; background:var(--bg); border-radius:20px }
+  .box { position:absolute; background:var(--card); border:1.5px solid var(--line); border-radius:14px; padding:0 20px; display:flex; flex-direction:column; justify-content:center }
+  .box b { font-size:20px; font-weight:650; letter-spacing:-.01em }
+  .box span { font-size:17px; line-height:1.32; color:var(--muted); margin-top:3px }
+  .box code { font:600 19px ui-monospace,Menlo,monospace }
+  .box.main { background:var(--blue); border-color:var(--blue); color:#fff }
+  .box.main span { color:#d3defa }
+  .box.party { border-radius:40px; padding:0 28px }
+  .box em { font-style:normal; font-size:15px; font-weight:600; color:var(--accent); margin-top:5px }
+  .label { position:absolute; font-size:16px; color:var(--muted) }
+  #lifecycle { height:420px }
+  #architecture { height:470px }
+</style>
+
+<template id="ticket">
+  <svg viewBox="0 0 440 340" width="440" height="340">
+    <defs>
+      <path id="t" d="M26 0H334a26 26 0 0 1 26 26V72a18 18 0 0 0 0 36V174a26 26 0 0 1-26 26H26a26 26 0 0 1-26-26V108a18 18 0 0 0 0-36V26A26 26 0 0 1 26 0Z"/>
+    </defs>
+    <g transform="translate(40 70) rotate(-13 180 100)"><use href="#t" fill="#1f50c8"/></g>
+    <g transform="translate(40 70) rotate(-4 180 100)"><use href="#t" fill="#4d78e0"/></g>
+    <g transform="translate(40 70) rotate(5 180 100)">
+      <use href="#t" fill="#fff"/>
+      <path d="M232 22V178" stroke="#b9c6e6" stroke-width="3" stroke-dasharray="2 10" stroke-linecap="round"/>
+      <text x="44" y="62" font-size="19" font-weight="600" fill="#566075">Your seat</text>
+      <text x="42" y="112" font-size="44" font-weight="700" letter-spacing="-1.2" fill="#13151d">10 ADA</text>
+      <text x="44" y="150" font-size="19" font-weight="500" fill="#0033ad">Deposit returned</text>
+      <circle cx="288" cy="90" r="34" fill="#ff5553"/>
+      <path d="M273 91l10 10 20-21" fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </svg>
+</template>
+
+<section id="banner" class="hero">
+  <div class="copy"><img src="../svg/seatlock-lockup-white.svg" alt=""><h1>Lock a deposit.<br>Show up. Get it back.</h1><p>Event deposits and ticket escrow on Cardano</p></div>
+  <div class="art"></div>
+</section>
+
+<section id="social" class="hero">
+  <div class="copy"><img src="../svg/seatlock-lockup-white.svg" alt=""><h1>Lock a deposit.<br>Show up.<br>Get it back.</h1><p>Event deposits and ticket escrow on&nbsp;Cardano</p></div>
+  <div class="art"></div>
+</section>
+
+<section id="lifecycle" class="diagram">
+  <svg class="wires" fill="none" stroke="var(--wire)" stroke-width="2" stroke-linejoin="round">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--wire)" stroke="none"/></marker></defs>
+    <path d="M240 210H308" marker-end="url(#a)"/>
+    <path d="M530 210H608" marker-end="url(#a)"/>
+    <path d="M568 210V90H608" marker-end="url(#a)"/>
+    <path d="M568 210V330H608" marker-end="url(#a)"/>
+  </svg>
+  <div class="box" style="left:36px;top:150px;width:204px;height:120px"><b>Register</b><span>An attendee locks ADA for an event</span></div>
+  <div class="box main" style="left:312px;top:106px;width:218px;height:208px"><img src="../svg/seatlock-mark-white.svg" width="58" style="margin:0 0 12px -7px" alt=""><b>Seat</b><span>The vault script holds the ADA</span></div>
+  <div class="box" style="left:612px;top:36px;width:352px;height:108px"><b>Attendee checks in</b><span>They get their deposit back, plus a badge NFT</span></div>
+  <div class="box" style="left:612px;top:156px;width:352px;height:108px"><b>Attendee doesn’t show up</b><span>They forfeit the ADA they locked</span></div>
+  <div class="box" style="left:612px;top:276px;width:352px;height:108px"><b>Event is cancelled</b><span>They get a full refund</span></div>
+</section>
+
+<section id="architecture" class="diagram">
+  <svg class="wires" fill="none" stroke="var(--wire)" stroke-width="2" stroke-linejoin="round">
+    <path d="M262 93H352" marker-end="url(#a)"/>
+    <path d="M478 144V236" marker-end="url(#a)" stroke-dasharray="6 6"/>
+    <path d="M262 298H352" marker-end="url(#a)" stroke-dasharray="6 6"/>
+    <path d="M600 298H652M652 80V371M652 80H688"  marker-end="url(#a)"/>
+    <path d="M652 177H688" marker-end="url(#a)"/>
+    <path d="M652 274H688" marker-end="url(#a)"/>
+    <path d="M652 371H688" marker-end="url(#a)"/>
+    <path d="M36 440H84" marker-end="url(#a)"/>
+    <path d="M286 440H334" marker-end="url(#a)" stroke-dasharray="6 6"/>
+  </svg>
+  <div class="box" style="left:36px;top:42px;width:226px;height:102px"><code>event_nft</code><span>Creates each event</span></div>
+  <div class="box" style="left:356px;top:42px;width:244px;height:102px"><code>event</code><span>Holds the event’s rules</span></div>
+  <div class="box" style="left:36px;top:236px;width:226px;height:124px"><b>Settings</b><span>Emergency pause</span><em>contracts-library</em></div>
+  <div class="box main" style="left:356px;top:240px;width:244px;height:116px"><code>vault</code><span>Holds seats and revenue, and mints badges</span></div>
+  <div class="box party" style="left:692px;top:42px;width:272px;height:76px"><b>Attendee</b><span>Deposits, refunds, badges</span></div>
+  <div class="box party" style="left:692px;top:139px;width:272px;height:76px"><b>Organizer</b><span>Forfeited deposits</span></div>
+  <div class="box party" style="left:692px;top:236px;width:272px;height:76px"><b>Platform</b><span>Fees</span></div>
+  <div class="box" style="left:692px;top:328px;width:272px;height:100px"><b>Linear vesting</b><span>Pays out event revenue</span><em>contracts-library</em></div>
+  <div class="label" style="left:96px;top:429px">Sends ADA or tokens</div>
+  <div class="label" style="left:346px;top:429px">Read by</div>
+</section>
+
+<script>
+  const q = new URLSearchParams(location.search);
+  document.querySelectorAll('.art').forEach(e => e.append(document.getElementById('ticket').content.cloneNode(true)));
+  // Keep the shared arrowhead available whichever panel is shown.
+  const arrow = document.getElementById('a');
+  document.querySelector('#architecture svg').append(arrow.cloneNode(true));
+  if (q.get('theme') === 'dark') document.body.className = 'dark';
+  const panel = q.get('panel') || 'banner';
+  document.querySelectorAll('section').forEach(s => { if (s.id !== panel) s.remove(); else s.style.display = 'block'; });
+</script>
+</html>

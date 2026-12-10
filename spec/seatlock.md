@@ -50,6 +50,11 @@ attendee who showed up their deposit.
 
 ## Validators
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../brand/images/architecture-dark.png">
+  <img src="../brand/images/architecture-light.png" alt="The event_nft policy creates each event record, held by the event script. The vault reads the event record and the contracts-library Settings pause. It sends deposits, refunds and badges to attendees, forfeited deposits to the organizer, fees to the platform, and event revenue to contracts-library linear vesting." width="100%">
+</picture>
+
 Scripts are compiled in this order, each one using only hashes that are already
 known:
 
