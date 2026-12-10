@@ -40,9 +40,9 @@ and released according to what happens at the event.
 | **Attendee does not show up** | Deposit goes to the organizer, minus a 10% platform fee | Deposit and ticket price become revenue |
 | **Event is cancelled** | Full refund | Full refund |
 
-Revenue from a paid event is settled from 24 hours after it ends: 2% goes to
-the platform, and the rest vests to the organizer over 7 days. The protocol has
-an emergency pause, which never blocks check-ins or refunds.
+Revenue from a paid event is settled after a waiting period, 24 hours by default:
+2% goes to the platform, and the rest vests to the organizer, over 7 days by
+default. The protocol has an emergency pause, which never blocks check-ins or refunds.
 
 ## Architecture
 
