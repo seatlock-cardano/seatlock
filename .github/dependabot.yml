@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: npm
+    directory: /off-chain
+    schedule:
+      interval: weekly
+    groups:
+      off-chain:
+        update-types: [minor, patch]
+    ignore:
+      # Pinned together, and with contracts-library-aiken in on-chain/aiken.toml.
+      # Bump by hand after running the devnet integration test.
+      - dependency-name: "@contracts-library/meshjs"
+      - dependency-name: "@meshsdk/core"
