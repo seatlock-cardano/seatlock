@@ -94,8 +94,8 @@ Nothing is deployed yet. Script addresses and policy ids will be listed here.
 
 ## Team
 
-| [<img src="https://github.com/mwatsimulamo.png?size=160" width="80" alt=""><br>@mwatsimulamo](https://github.com/mwatsimulamo) | [<img src="https://github.com/MartinMus.png?size=160" width="80" alt=""><br>@MartinMus](https://github.com/MartinMus) |
-|:---:|:---:|
+| [<img src="https://github.com/Mechack08.png?size=160" width="80" alt=""><br>@Mechack08](https://github.com/Mechack08) | [<img src="https://github.com/mwatsimulamo.png?size=160" width="80" alt=""><br>**Olivier Mwatsimulamo**<br>@mwatsimulamo](https://github.com/mwatsimulamo) | [<img src="https://github.com/MartinMus.png?size=160" width="80" alt=""><br>**Martin Musagara**<br>@MartinMus](https://github.com/MartinMus) |
+|:---:|:---:|:---:|
 
 ## Contributing
 

@@ -1,14 +1,18 @@
+# Paused until after the hackathon deadline (13 December 2026). To resume,
+# remove both open-pull-requests-limit lines.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
 
   - package-ecosystem: npm
     directory: /off-chain
     schedule:
       interval: weekly
+    open-pull-requests-limit: 0
     groups:
       off-chain:
         update-types: [minor, patch]
