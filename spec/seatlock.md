@@ -8,7 +8,8 @@ holding the attendee's deposit (and, for paid events, the ticket price). A seat
 can end in exactly one of three ways:
 
 1. **Claimed** at the door: the deposit (or badge reserve) goes back to the
-   attendee together with one badge NFT; the ticket price moves to revenue.
+   attendee, with a badge NFT for their first seat at the event; the ticket
+   price moves to revenue.
 2. **Swept** after the claim deadline: the seat is forfeited (no-show).
 3. **Refunded** because the event was cancelled: the full amount goes back to
    the attendee.
@@ -18,9 +19,10 @@ to the fee address and the rest is locked in the contracts-library **linear
 vesting** contract with the organizer (or a club multisig) as beneficiary.
 
 The contracts-library **Settings** instance acts as an emergency pause. While
-`pause_protocol` is `True`, no new claim, sweep or settlement can happen.
-Refunds are never paused, so attendees can always get their money back from a
-cancelled event.
+`pause_protocol` is `True`, no sweep or settlement can happen, so no money
+reaches the organizer or the platform from the vault. Claims and refunds are
+never paused: a paused claim could run past the claim deadline and cost an
+attendee who showed up their deposit.
 
 ## Actors
 
@@ -28,30 +30,48 @@ cancelled event.
 |---|---|
 | Organizer | Creates the event, cancels it, sweeps no-shows, settles revenue. Holds the organizer key. |
 | Attendee | Locks a seat; receives deposit and badge on claim, or a full refund on cancellation. |
-| Door scanner | A device holding the scanner key. Signs check-in approvals off-chain. Cannot move funds. |
-| Beneficiary | Receives the vested payout (organizer or a multisig). |
+| Door scanner | One or more devices holding the scanner key. Sign check-in approvals off-chain, and decide which approvals include a badge. Cannot move funds. |
+| Beneficiary | Receives the vested payout (organizer or a multisig). Fixed when the event is created. |
 | Platform | Receives fees at the fee address fixed when the scripts are compiled. |
 | Admin | Owns the Settings instance used as the emergency pause. |
 
 ## Assets
 
 - **Event NFT**: one token under the one-shot `event_nft` policy. It
-  authenticates the event record. Its policy id is the **event id**.
-- **Badge**: one token per attendee per event under the `badge` policy,
-  parameterized by the event id. Asset name = the attendee's payment key hash
-  (28 bytes), so a wallet can hold at most one badge per event.
+  authenticates the event record. Its policy id is the **event id**. It stays
+  at the `event` script forever.
+- **Badge**: proof of attendance, minted under the `vault` script's own policy,
+  so all events share one badge policy id. Asset name =
+  `blake2b_256(event_id ++ attendee)` (32 bytes), which ties the badge to one
+  event and one attendee. An attendee has a badge if they hold **at least one**
+  of this token; a larger quantity means nothing more.
 - **Seat value**: lovelace at the vault, `deposit + ticket_price` (free events
   have `ticket_price = 0`).
 
 ## Validators
 
+Scripts are compiled in this order, each one using only hashes that are already
+known:
+
+1. `event`: no parameters.
+2. `event_nft`: takes the `event` script hash and a seed, so each event has its
+   own policy.
+3. `vault`: takes the fee address, the Settings NFT and the linear vesting
+   script hash.
+
+The badge policy and the vault are **one script** with a spending and a minting
+handler, because each must recognize the other: as separate scripts, each would
+need the other's hash as a parameter. The vault reads the badge policy id from
+its own script address.
+
 ### `event_nft` (minting policy, one-shot)
 
-Parameters: `seed: OutputReference`.
+Parameters: `event_script: ScriptHash`, `seed: OutputReference`.
 
 - Mint: `seed` is spent, exactly +1 token is minted, and it is sent to the
-  `event` script address with a well-formed `EventDatum`.
-- Burn: exactly −1 (closing the event record).
+  `event_script` address with a well-formed `EventDatum` whose status is
+  `Active`.
+- Burn: never allowed.
 
 ### `event` (spending validator)
 
@@ -60,6 +80,7 @@ Datum:
 ```
 EventDatum {
   organizer: VerificationKeyHash,
+  beneficiary: Credential,         -- key or script that receives the vested payout
   scanner_key: ByteArray,          -- 32-byte ed25519 public key
   deposit: Int,                    -- lovelace returned on claim (free) or badge reserve (paid)
   ticket_price: Int,               -- 0 for free events
@@ -79,67 +100,112 @@ Redeemers:
 |---|---|
 | `UpdateScanner { key }` | Signed by `organizer`; status `Active`; output keeps the NFT and the datum with only `scanner_key` changed. |
 | `Cancel` | Signed by `organizer`; validity range ends before `event_start`; output keeps the NFT with `status = Cancelled`; nothing else changes. |
-| `Close` | Signed by `organizer`; after `claim_deadline` (or cancelled); the Event NFT is burned. |
 
-`Cancelled` can never go back to `Active`.
+In both cases the output is at the same `event` script address and keeps at
+least the input's lovelace. `Cancelled` can never go back to `Active`.
 
-### `vault` (spending validator)
+An event record is never closed. Claims, sweeps, refunds and settlements all
+read it, so removing it would lock every remaining seat and all unsettled
+revenue forever. The vault cannot check that none remain, because a validator
+sees only the UTxOs in its own transaction. The cost is that the record's
+minimum ADA stays locked.
 
-Parameter: `fee_address: Address`, `settings_policy: PolicyId`.
+### `vault` (spending validator and badge policy)
+
+Parameters: `fee_address: Address`, `settings_policy: PolicyId`,
+`settings_token_name: AssetName`, `vesting_script: ScriptHash`.
+
+#### Spending
+
+"Not paused" means the Settings UTxO is a reference input and its
+`pause_protocol` is `False`.
 
 Every action reads the event record as a **reference input** and checks that it
 carries the Event NFT of `seat.event_id`.
 
-Seat datum:
+Datum, one type with two constructors:
 
 ```
-SeatDatum { event_id: PolicyId, attendee: VerificationKeyHash, amount: Int }
-RevenueDatum { event_id: PolicyId }
+VaultDatum {
+  SeatDatum { event_id: PolicyId, attendee: VerificationKeyHash }
+  RevenueDatum { event_id: PolicyId, seat: OutputReference }  -- the seat it came from
+}
 ```
+
+`Claim`, `Sweep` and `Refund` spend only a `SeatDatum`; `Settle` spends only a
+`RevenueDatum`.
+
+A seat is **well-formed** if it holds exactly `deposit + ticket_price` lovelace
+and no other assets. The datum does not record an amount, so nothing can
+disagree with what is locked. A malformed seat is not a valid registration: it
+can only be refunded, and the app must not count it.
+
+An output is **tagged** when its inline datum identifies the seat being spent:
+`own_out_ref` itself, or a `RevenueDatum` with that seat's `event_id` and
+`seat = own_out_ref`.
 
 Redeemers:
 
 | Redeemer | Must hold |
 |---|---|
-| `Claim { signature }` | Event `Active`; not paused; validity range ends at or before `claim_deadline`; `signature` is a valid ed25519 signature by `scanner_key` over `serialise(event_id, attendee, own_out_ref)`; an output to `attendee` carries at least `deposit` lovelace plus exactly 1 badge and an inline datum equal to `own_out_ref`; if `ticket_price > 0`, a vault output with `RevenueDatum { event_id }` carries at least `ticket_price` and the same tag; exactly 1 badge is minted. |
-| `Sweep` | Signed by `organizer`; event `Active`; not paused; validity range starts after `claim_deadline`. Free event: an output to `fee_address` carries at least `amount × forfeit_fee_bps / 10000`, the rest goes to the organizer. Paid event: the whole seat moves to a `RevenueDatum` output. Each output is tagged with `own_out_ref`. |
-| `Refund` | Event `Cancelled`, or the seat's `amount` does not match the event rules (a malformed seat). An output to `attendee` carries at least `amount` (minus the fee allowance when the attendee pays) and is tagged with `own_out_ref`. Anyone can submit. Never paused. |
-| `Settle` | Signed by `organizer`; not paused; validity range starts at least 24 hours after `event_end`; spends `RevenueDatum` UTxOs of one event; sends `total × revenue_fee_bps / 10000` to `fee_address`; locks the rest at the contracts-library linear vesting address with datum `{ beneficiary, locker: organizer, vesting: [(ada, total − fee)], start_time: now, end_time: now + vesting_days, recovery_time: end_time + 30 days }`. |
+| `Claim { signature, mint_badge }` | Seat well-formed; event `Active`; validity range ends at or before `claim_deadline`; `signature` is a valid ed25519 signature by `scanner_key` over `serialise(event_id, attendee, own_out_ref, mint_badge)`; a tagged output to `attendee` carries at least `deposit` lovelace; if `ticket_price > 0`, a tagged `RevenueDatum` output at the vault carries at least `ticket_price`. If `mint_badge` is `True`, the only token minted or burned under the vault's policy is +1 of this seat's badge, and the attendee output carries it; if `False`, none is. Never paused. |
+| `Sweep` | Seat well-formed; signed by `organizer`; event `Active`; not paused; validity range starts after `claim_deadline`. Free event: a tagged output to `fee_address` carries at least `deposit × forfeit_fee_bps / 10000`, and a tagged output to the organizer carries the rest. Paid event: a tagged `RevenueDatum` output at the vault carries the whole seat. |
+| `Refund` | Event `Cancelled`, or the seat is malformed. Unless the attendee signed, a tagged output to `attendee` carries at least everything the seat holds, so anyone else who submits pays the transaction fee. Never paused. |
+| `Settle` | Signed by `organizer`; not paused; validity range starts at least 24 hours after `event_end`; every vault input is a `RevenueDatum` of the same event, and `total` is the lovelace they hold; sends `total × revenue_fee_bps / 10000` to `fee_address`; locks the rest at the `vesting_script` address with datum `{ beneficiary: event.beneficiary, locker: organizer, vesting: [(ada, total − fee)], start_time: now, end_time: now + vesting_days, recovery_time: end_time + 30 days }`. |
 
-### `badge` (minting policy)
+#### Minting (badge policy)
 
-Parameter: `event_id: PolicyId`.
+- Mint: exactly +1 of one token and nothing else under this policy, in a
+  transaction that spends a UTxO at this script's own address with
+  `Claim { mint_badge: True }`. The spending handler checks the asset name and
+  who receives it.
+- Burn: allowed when nothing is minted (the holder can always destroy their own
+  badge).
 
-- Mint: exactly +1 token of this policy in the transaction; its asset name is
-  the `attendee` of a seat of `event_id` spent with `Claim` in the same
-  transaction.
-- Burn: allowed (the holder can always destroy their own badge).
+#### Several seats, one attendee
+
+An attendee may hold several seats at one event, for example for guests. The
+scanner approves the first with `mint_badge = True` and the others with
+`mint_badge = False`, so every seat that checks in gets its deposit back but
+only the first gets a badge. Scanner devices for one event share a check-in
+list to do this.
+
+The chain cannot check this itself without a registry UTxO that every claim
+spends, which would make check-ins queue at the door. Relying on the scanner
+adds no new trust, because it already decides who attended. It does sign the
+choice, so an attendee cannot change it.
 
 ## Transactions
 
 | Transaction | Inputs | Outputs | Mint |
 |---|---|---|---|
 | Create event | seed UTxO | event script: Event NFT + `EventDatum` | +1 Event NFT |
-| Register | attendee wallet | vault: `deposit + ticket_price` + `SeatDatum` | |
-| Claim | seat (`Claim`); ref: event, Settings | attendee: deposit + badge; vault revenue (paid) | +1 badge |
+| Register | attendee wallet | vault: exactly `deposit + ticket_price` + `SeatDatum` | |
+| Claim | seat (`Claim`); ref: event | attendee: deposit + badge (if approved); vault revenue (paid) | +1 badge (if approved) |
 | Sweep | seats (`Sweep`); ref: event, Settings | fee address + organizer (free) or revenue (paid) | |
 | Cancel | event (`Cancel`) | event script: NFT + `Cancelled` datum | |
-| Refund | seats (`Refund`); ref: event | attendee: full amount | |
+| Refund | seats (`Refund`); ref: event | attendee: everything the seat holds | |
 | Settle | revenue UTxOs (`Settle`); ref: event, Settings | fee address; vesting lock | |
 | Claim payout | vesting UTxO (contracts-library) | beneficiary | |
 
 ## Invariants
 
 1. A seat's value leaves the vault only through Claim, Sweep, Refund or Settle.
-2. Claim, Sweep and Refund outputs are tagged with the spent seat's output
-   reference, so one output can never satisfy two seats (double satisfaction).
-3. At most one badge per attendee per event exists from SeatLock claims.
-4. After cancellation, every seat is refundable in full; no badge can be minted
-   and nothing can be swept.
+2. Every output a Claim, Sweep or Refund requires is tagged with the spent
+   seat's output reference, and a Settle spends nothing else from the vault, so
+   one output can never satisfy two obligations (double satisfaction).
+3. Every badge comes from a claim the event's scanner key approved with a badge,
+   and goes to that seat's attendee. One badge per attendee per event is the
+   scanner's job, not an on-chain guarantee.
+4. After cancellation, every seat is refundable for everything it holds; no
+   badge can be minted and nothing can be swept.
 5. The platform never receives more than the fee rates written in the event
    record.
 6. The scanner key can approve check-ins but cannot move funds.
 7. Time is read only from the transaction validity range.
+8. An event record is never destroyed, so a seat can always be resolved against
+   it.
+9. The pause never blocks money or badges going to an attendee.
 
 ## Known limitations (v1)
 
@@ -148,4 +214,9 @@ Parameter: `event_id: PolicyId`.
   minimum-attendance rule.
 - Registration is not validated on-chain (Cardano does not run a script when
   funds are locked); malformed seats can only be refunded to their owner.
+- A seat whose datum is unreadable, or names an event that does not exist,
+  cannot be recovered. The app must build the seat datum.
+- A pause does not stop claims, so it cannot contain a bug in the claim path.
+- A scanner key holder can approve people who did not attend, or approve more
+  than one badge for an attendee.
 - Capacity limits are enforced off-chain.
