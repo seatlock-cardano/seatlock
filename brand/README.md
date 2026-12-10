@@ -7,3 +7,13 @@ SeatLock logo files. Every file is a single SVG with no fonts inside (the wordma
 - `seatlock-mark-blue-mono.svg`: one-colour mark in Cardano Blue #0033ad, check cut out. For one-colour printing.
 - `seatlock-mark-ink.svg`: one-colour mark in `ink` #13151d, check cut out. For black-only printing.
 - `seatlock-app-icon.svg`: Cardano Blue #0033ad square with radius 14/64, the mark in white with a Cardano Red #ff5553 check. GitHub org avatar, social profiles, app and wallet listings.
+
+## Images
+
+In `images/`, built from the logos and the same colours:
+
+- `banner.png`: README header.
+- `social-preview.png`: 1280 × 640 card shown when the repository link is shared. Upload it under the repository's Settings → General → Social preview.
+- `seat-lifecycle-*.png` and `architecture-*.png`: diagrams, for light and dark themes.
+
+To change one, edit `images/source.html` and run `sh brand/images/render.sh`.
