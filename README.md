@@ -36,7 +36,7 @@ and released according to what happens at the event.
 
 Revenue from a paid event is settled from 24 hours after it ends: 2% goes to
 the platform, and the rest vests to the organizer over 7 days. The protocol has
-an emergency pause, which never blocks refunds.
+an emergency pause, which never blocks check-ins or refunds.
 
 Read the [protocol specification](spec/seatlock.md) for the validators,
 transactions, invariants and known limitations.
