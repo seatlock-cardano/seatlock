@@ -32,7 +32,7 @@ seatlock/
 ├── devnet/                     # Yaci DevKit — local throwaway chain
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
-├── brand/                      # Logo kit (SVG and PNG)
+├── brand/                      # Logo kit, README banner and diagrams
 └── README.md
 ```
 
