@@ -89,22 +89,37 @@ EventDatum {
   scanner_key: ByteArray,          -- 32-byte ed25519 public key
   deposit: Int,                    -- lovelace returned on claim (free) or badge reserve (paid)
   ticket_price: Int,               -- 0 for free events
-  event_start: POSIXTime,
+  event_start: POSIXTime,          -- check-in opens and cancelling closes
   event_end: POSIXTime,
-  claim_deadline: POSIXTime,       -- event_start <= claim_deadline
+  claim_deadline: POSIXTime,       -- check-in closes
   forfeit_fee_bps: Int,            -- 1000 = 10% of forfeited deposits (free events)
   revenue_fee_bps: Int,            -- 200 = 2% of settled revenue (paid events)
-  vesting_days: Int,               -- 7 in the examples
+  settle_delay: Int,               -- ms from event_end until revenue can be settled (24 hours by default)
+  vesting_duration: Int,           -- ms over which the payout vests (7 days by default)
   status: Active | Cancelled,
 }
 ```
+
+An `EventDatum` is **well-formed** if:
+
+- `organizer` is 28 bytes and `scanner_key` is 32 bytes
+- `deposit` is at least 2 ADA
+- `ticket_price` is 0 or at least 2 ADA
+- `event_start < event_end` and `event_start < claim_deadline`
+- `forfeit_fee_bps` and `revenue_fee_bps` are from 0 to 10000
+- `settle_delay` is not negative and `vesting_duration` is positive
+
+`event_nft` checks this when the event is created.
 
 Redeemers:
 
 | Redeemer | Must hold |
 |---|---|
-| `UpdateScanner { key }` | Signed by `organizer`; status `Active`; output keeps the NFT and the datum with only `scanner_key` changed. |
+| `UpdateScanner { key }` | Signed by `organizer`; status `Active`; output keeps the NFT and the datum with only `scanner_key` changed, to a 32-byte key. |
 | `Cancel` | Signed by `organizer`; validity range ends before `event_start`; output keeps the NFT with `status = Cancelled`; nothing else changes. |
+
+Cancelling is possible only before `event_start` and check-in only after it, so
+no seat can be claimed from an event that is later cancelled.
 
 In both cases the output is at the same `event` script address and keeps at
 least the input's lovelace. `Cancelled` can never go back to `Active`.
@@ -153,10 +168,37 @@ Redeemers:
 
 | Redeemer | Must hold |
 |---|---|
-| `Claim { signature, mint_badge }` | Seat well-formed; event `Active`; validity range ends at or before `claim_deadline`; `signature` is a valid ed25519 signature by `scanner_key` over `serialise(event_id, attendee, own_out_ref, mint_badge)`; a tagged output to `attendee` carries at least `deposit` lovelace; if `ticket_price > 0`, a tagged `RevenueDatum` output at the vault carries at least `ticket_price`. If `mint_badge` is `True`, the only token minted or burned under the vault's policy is +1 of this seat's badge, and the attendee output carries it; if `False`, none is. Never paused. |
+| `Claim { signature, mint_badge }` | Seat well-formed; event `Active`; validity range starts at or after `event_start` and ends at or before `claim_deadline`; `signature` is a valid ed25519 signature by `scanner_key` over this seat's [approval message](#approval-message); a tagged output to `attendee` carries at least `deposit` lovelace; if `ticket_price > 0`, a tagged `RevenueDatum` output at the vault carries at least `ticket_price`. If `mint_badge` is `True`, the only token minted or burned under the vault's policy is +1 of this seat's badge, and the attendee output carries it; if `False`, none is. Never paused. |
 | `Sweep` | Seat well-formed; signed by `organizer`; event `Active`; not paused; validity range starts after `claim_deadline`. Free event: a tagged output to `fee_address` carries at least `deposit × forfeit_fee_bps / 10000`, and a tagged output to the organizer carries the rest. Paid event: a tagged `RevenueDatum` output at the vault carries the whole seat. |
 | `Refund` | Event `Cancelled`, or the seat is malformed. Unless the attendee signed, a tagged output to `attendee` carries at least everything the seat holds, so anyone else who submits pays the transaction fee. Never paused. |
-| `Settle` | Signed by `organizer`; not paused; validity range starts at least 24 hours after `event_end`; every vault input is a `RevenueDatum` of the same event, and `total` is the lovelace they hold; sends `total × revenue_fee_bps / 10000` to `fee_address`; locks the rest at the `vesting_script` address with datum `{ beneficiary: event.beneficiary, locker: organizer, vesting: [(ada, total − fee)], start_time: now, end_time: now + vesting_days, recovery_time: end_time + 30 days }`. |
+| `Settle` | Signed by `organizer`; not paused; validity range starts at or after `event_end + settle_delay`; every vault input is a `RevenueDatum` of the same event, and `total` is the lovelace they hold; sends `total × revenue_fee_bps / 10000` to `fee_address`; locks the rest at the `vesting_script` address with datum `{ beneficiary: event.beneficiary, locker: organizer, vesting: [(ada, total − fee)], start_time, end_time: start_time + vesting_duration, recovery_time: end_time + 30 days }`, where `start_time` is the start of the validity range. |
+
+#### Approval message
+
+The scanner signs exactly these 91 bytes, joined in this order:
+
+| Field | Bytes |
+|---|---|
+| `event_id` | 28 |
+| `attendee` | 28 |
+| Seat's transaction id | 32 |
+| Seat's output index, big-endian | 2 |
+| `mint_badge`: `01` for `True`, `00` for `False` | 1 |
+
+On-chain and off-chain tests must both accept this example, and reject it with
+`mint_badge = False`:
+
+```
+event_id      aa repeated 28 times
+attendee      bb repeated 28 times
+transaction   cc repeated 32 times
+output index  259 (0103)
+mint_badge    True (01)
+private seed  01 repeated 32 times
+scanner_key   8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c
+signature     e21cc6d16255a5629c34895cc8de0dd5dc69fd7bf7f62437449f73c0b0eb28b2
+              706de2041dbcfbd142e278c0ae0ff5dc295878d99d6313e88cfc8aebc7adc600
+```
 
 #### Minting (badge policy)
 
@@ -203,8 +245,9 @@ choice, so an attendee cannot change it.
    and goes to that seat's attendee. One badge per attendee per event is the
    scanner's job, not an on-chain guarantee.
 4. After cancellation, every seat is refundable for everything it holds; no
-   badge can be minted and nothing can be swept.
-5. The platform never receives more than the fee rates written in the event
+   badge can be minted and nothing can be swept. No seat can have been claimed
+   before the cancellation.
+5. No action requires a platform fee above the rates written in the event
    record.
 6. The scanner key can approve check-ins but cannot move funds.
 7. Time is read only from the transaction validity range.
@@ -224,4 +267,8 @@ choice, so an attendee cannot change it.
 - A pause does not stop claims, so it cannot contain a bug in the claim path.
 - A scanner key holder can approve people who did not attend, or approve more
   than one badge for an attendee.
+- The organizer chooses `settle_delay` and `vesting_duration`, so they can make
+  both very short. The app must show them to attendees before registration.
+- A small fee can be below the minimum ADA an output must hold. The organizer
+  covers the difference.
 - Capacity limits are enforced off-chain.
