@@ -267,6 +267,10 @@ function Register({ event, details, mine, taken }: RegisterProps) {
               )}
             </p>
           )}
+          <p className="notice quiet">
+            Only reserve with a host you trust. If they don’t hold the event, and don’t cancel it
+            on SeatLock, you don’t get your money back.
+          </p>
           <ol className="numbered small">
             <li>Pay from your wallet. You get a ticket with a QR code.</li>
             <li>Show it at the door.</li>
@@ -307,7 +311,10 @@ function Policy({ event }: { event: SeatLockEvent }) {
         </div>
         <div>
           <dt>If it’s cancelled</dt>
-          <dd>You get everything back. It can only be cancelled before it starts.</dd>
+          <dd>
+            You get everything back, if the organizer cancels it on SeatLock before it starts. If
+            they only tell you, ask them to cancel it here.
+          </dd>
         </div>
         {isPaid && (
           <div>

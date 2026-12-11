@@ -168,7 +168,7 @@ function Door({ view: { event } }: { view: EventView }) {
       "Replacing the door key",
       async (chain, { api }) => {
         const built = await chain.seatlockFor(api).updateScanner(event, fresh.publicKey);
-        doorKeys.setNext(eventId, fresh.secretKey);
+        doorKeys.add(eventId, fresh.secretKey);
         return built;
       },
       "The door key is replaced. Old staff links no longer work.",
@@ -383,7 +383,10 @@ function Cancel({ view: { event } }: { view: EventView }) {
   return (
     <section className="panel">
       <h2>Cancel the event</h2>
-      <p>Every guest can then get all their money back. You can cancel until it starts.</p>
+      <p>
+        Not going ahead? Cancel here before it starts, so your guests get all their money back.
+        Telling them isn’t enough, and once it starts it’s too late.
+      </p>
       {confirming ? (
         <div className="notice">
           <p>

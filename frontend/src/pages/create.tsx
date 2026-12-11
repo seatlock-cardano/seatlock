@@ -237,7 +237,7 @@ export function CreatePage() {
         });
         eventId = result.eventId;
         // Save the door key before submitting: without it, nobody can check in.
-        doorKeys.set(eventId, key.secretKey);
+        doorKeys.add(eventId, key.secretKey);
         return result.built;
       },
       null,
@@ -468,6 +468,11 @@ export function CreatePage() {
                 {event.isPaid
                   ? `Ticket money and missed deposits, less a ${percent(DEFAULT_TERMS.revenueFeeBps)} fee. You can start the payout ${event.settleDelay > 0 ? `${duration(event.settleDelay)} after the event` : "once the event ends"}, and it arrives over ${duration(event.vestingDuration)}.`
                   : `The deposits of people who don’t come, less a ${percent(DEFAULT_TERMS.forfeitFeeBps)} fee.`}
+              </p>
+              <h3>If your plans change</h3>
+              <p>
+                Cancel it here before it starts. That is the only way your guests get their money
+                back: telling them isn’t enough, and once it starts it’s too late.
               </p>
               <h3>What publishing costs</h3>
               <p>
