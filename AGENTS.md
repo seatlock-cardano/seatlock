@@ -35,6 +35,7 @@ seatlock/
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
 ├── brand/                      # Logo kit, README banner and diagrams
+├── docs/                       # Roadmap
 └── README.md
 ```
 
@@ -68,7 +69,7 @@ Transaction building & submission. It **consumes** `blueprint/plutus.json` and r
 
 ### Frontend — React + Vite (`frontend/`, TypeScript)
 
-The web app. `just frontend` from the root builds what it needs and serves it. It is the one component that uses another: it depends on `off-chain/`'s **built package** (`file:../off-chain`, its public exports only, never its source), so there is a single copy of the transaction code and of Mesh. Don't add Mesh to `frontend/package.json`. It reads the chain through Vite's `/chain` proxy (`vite.config.ts`), which keeps API keys out of the browser, and takes the same `.env` keys as everything else.
+The web app. `just frontend` from the root builds it and serves the result; `just -f frontend/Justfile dev` reloads as you edit. Pages load the Cardano library on demand (`src/lib/chain.ts`): nothing in `src/app.tsx`, `src/pages/home.tsx` or what they import may import values from `seatlock-off-chain`, only types, or the first load grows tenfold. It is the one component that uses another: it depends on `off-chain/`'s **built package** (`file:../off-chain`, its public exports only, never its source), so there is a single copy of the transaction code and of Mesh. Don't add Mesh to `frontend/package.json`. It reads the chain through Vite's `/chain` proxy (`vite.config.ts`), which keeps API keys out of the browser, and takes the same `.env` keys as everything else.
 
 ### Devnet — Yaci DevKit (`devnet/`, TypeScript)
 

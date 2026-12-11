@@ -39,7 +39,7 @@ test-frontend:
 
 # Build what the web app needs, then serve it at http://localhost:5173.
 frontend: build-on-chain build-off-chain
-    @just -f frontend/Justfile dev
+    @just -f frontend/Justfile serve
 
 # --- Devnet (Yaci DevKit) ---
 test-integration:

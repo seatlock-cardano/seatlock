@@ -18,7 +18,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
   month: "short",
   year: "numeric",
 });
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 export const day = (ms: number) => dateFormat.format(ms);
 export const clock = (ms: number) => timeFormat.format(ms);
@@ -43,6 +43,22 @@ export function duration(ms: number): string {
   const count = Math.round(ms / size);
   return `${count} ${name}${count === 1 ? "" : "s"}`;
 }
+
+/** "14 Dec" and "14:00", for tight spaces. */
+export const shortDay = (ms: number) =>
+  new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" }).format(ms);
+
+/** "Tomorrow", "In 3 days", or the date. */
+export function soon(ms: number, now: number): string {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(ms) - midnight(now)) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return shortDay(ms);
+}
+
+export const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 export const percent = (bps: number) => `${bps / 100}%`;
 

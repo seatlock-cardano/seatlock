@@ -1,0 +1,165 @@
+import { KoiosProvider } from "@meshsdk/core";
+
+import type { ChainProvider } from "./types.js";
+
+// What an organizer tells people about an event, beyond its on-chain record. It
+// travels as metadata of the transaction that made the event's current UTxO.
+// The organizer signs that transaction, so nobody else can change it. No
+// validator reads it: it is information, not a term the contract enforces.
+
+/** The metadata label: "SEATLOCK" on a phone's keypad. */
+export const DETAILS_LABEL = 73285625;
+
+export type EventDetails = {
+  description?: string;
+  /** Who is hosting, as they call themselves. Nothing proves it. */
+  host?: string;
+  /** An address, or how to join online. */
+  place?: string;
+  /** A web page, starting with https:// or http://. */
+  link?: string;
+  /** Picks the cover's color. */
+  cover?: number;
+  /** Seats the app offers. A guest using other software can go past it. */
+  capacity?: number;
+  /** Left out of the app's public list. Still public on the chain. */
+  unlisted?: boolean;
+};
+
+/** The longest each text can be, in bytes of UTF-8. */
+export const DETAILS_LIMITS = { description: 1500, host: 64, place: 200, link: 300 };
+
+type TextField = keyof typeof DETAILS_LIMITS;
+const TEXT_FIELDS = Object.keys(DETAILS_LIMITS) as TextField[];
+
+type MetadataValue = number | string | MetadataValue[] | { [key: string]: MetadataValue };
+
+const bytesIn = (text: string) => new TextEncoder().encode(text).length;
+
+/** Metadata strings hold at most 64 bytes, so cut a text into pieces. */
+function pieces(text: string): string[] {
+  const result: string[] = [];
+  let piece = "";
+  for (const character of text) {
+    if (bytesIn(piece + character) > 64) {
+      result.push(piece);
+      piece = "";
+    }
+    piece += character;
+  }
+  return piece ? [...result, piece] : result;
+}
+
+/** What is wrong with the details, in words an organizer can act on. */
+export function detailsProblems(details: EventDetails): string[] {
+  const problems: string[] = [];
+  for (const field of TEXT_FIELDS) {
+    if (bytesIn(details[field] ?? "") > DETAILS_LIMITS[field]) {
+      problems.push(`The ${field} is too long.`);
+    }
+  }
+  if (details.link && cleanLink(details.link) === undefined) {
+    problems.push("The link must start with https:// or http://.");
+  }
+  const { capacity } = details;
+  if (capacity !== undefined && !(Number.isSafeInteger(capacity) && capacity > 0)) {
+    problems.push("The guest limit must be a whole number above 0.");
+  }
+  return problems;
+}
+
+/** Details as a transaction's metadata, or null if there are none. */
+export function detailsToMetadata(eventId: string, details: EventDetails): MetadataValue | null {
+  const value: { [key: string]: MetadataValue } = {};
+  for (const field of TEXT_FIELDS) {
+    const text = details[field]?.trim();
+    if (text) value[field] = pieces(text);
+  }
+  if (details.cover) value.cover = details.cover;
+  if (details.capacity) value.capacity = details.capacity;
+  if (details.unlisted) value.unlisted = 1;
+  return Object.keys(value).length > 0 ? { [eventId]: value } : null;
+}
+
+function cleanLink(link: string): string | undefined {
+  try {
+    const url = new URL(link);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Read details anyone may have written: keep only what fits. */
+export function detailsFromMetadata(eventId: string, metadata: unknown): EventDetails {
+  const all = metadata as Record<string, unknown> | null | undefined;
+  const value = (typeof all === "object" ? all?.[eventId] : undefined) as
+    | Record<string, unknown>
+    | null
+    | undefined;
+  if (typeof value !== "object" || value === null) return {};
+  const details: EventDetails = {};
+  for (const field of TEXT_FIELDS) {
+    const raw = value[field];
+    const parts = Array.isArray(raw) ? raw : [raw];
+    if (!parts.every((part) => typeof part === "string")) continue;
+    const text = parts
+      .join("")
+      // Hidden characters, except line breaks, can make text read as another.
+      .replace(/(?!\n)[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, "")
+      .trim();
+    if (text && bytesIn(text) <= DETAILS_LIMITS[field]) details[field] = text;
+  }
+  if (details.link !== undefined) details.link = cleanLink(details.link);
+  if (details.link === undefined) delete details.link;
+  const number = (field: string) => {
+    const n = Number(value[field]);
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  };
+  const cover = number("cover");
+  const capacity = number("capacity");
+  if (cover !== undefined) details.cover = cover;
+  if (capacity !== undefined) details.capacity = capacity;
+  if (number("unlisted") === 1) details.unlisted = true;
+  return details;
+}
+
+const isNotFound = (error: unknown) =>
+  /\b404\b|not.?found/i.test(
+    error instanceof Error ? error.message : (JSON.stringify(error) ?? String(error)),
+  );
+
+/** Our metadata on each transaction, by transaction. Throws if it cannot be read. */
+export async function fetchMetadata(
+  provider: ChainProvider,
+  txHashes: readonly string[],
+): Promise<Map<string, unknown>> {
+  const hashes = [...new Set(txHashes)];
+  const found = new Map<string, unknown>(hashes.map((hash) => [hash, undefined]));
+  if (hashes.length === 0) return found;
+  if (provider instanceof KoiosProvider) {
+    for (let i = 0; i < hashes.length; i += 50) {
+      const rows = await provider.post("tx_metadata", { _tx_hashes: hashes.slice(i, i + 50) });
+      if (!Array.isArray(rows)) throw new Error("Koios returned no metadata");
+      for (const row of rows) found.set(row.tx_hash, row.metadata?.[DETAILS_LABEL]);
+    }
+    return found;
+  }
+  // Blockfrost, and the devnet's indexer, which speaks its language.
+  const queue = hashes.slice();
+  const work = async () => {
+    for (let hash = queue.pop(); hash !== undefined; hash = queue.pop()) {
+      try {
+        const rows = await provider.get(`txs/${hash}/metadata`);
+        const row = Array.isArray(rows)
+          ? rows.find((r) => String(r.label) === String(DETAILS_LABEL))
+          : undefined;
+        found.set(hash, row?.json_metadata);
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 5 }, work));
+  return found;
+}

@@ -282,6 +282,32 @@ The validators cannot check these, so anything that registers attendees must:
 - **The name is only a label.** Two events can have the same name, and nothing
   proves who runs one.
 
+## Event details
+
+What an organizer tells people about an event, beyond its record, is metadata
+of the transaction that made the event's current UTxO, under label `73285625`
+("SEATLOCK" on a phone's keypad). The organizer signs that transaction, so
+nobody else can change it. No validator reads it.
+
+```
+{ <event id, in hex>: {
+    description, host, place, link: [String],  -- each in pieces of 64 bytes or less
+    cover: Int,                                -- picks the cover's color
+    capacity: Int,                             -- seats the app offers
+    unlisted: 1                                -- left out of the app's public list
+} }
+```
+
+All fields are optional. To change them, the organizer sends `UpdateScanner`
+with the key the event already has. Every transaction that updates an event
+must repeat its details, or they are lost.
+
+- `unlisted` hides an event from the app's list only. Like everything on the
+  chain, the event and its seats stay public.
+- `capacity` is checked by the app only. Someone using other software, or two
+  people registering at the same moment, can go past it.
+- `host` proves nothing about who runs the event.
+
 ## Known limitations (v1)
 
 - An organizer who sells tickets, never runs the event and does not cancel

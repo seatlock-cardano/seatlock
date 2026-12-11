@@ -1,14 +1,23 @@
-import type { SeatLockEvent } from "seatlock-off-chain";
+import { useState } from "react";
 
-import { Check, Pending, Ticket } from "../components/ui";
+import { EventCard } from "../components/event-card";
+import { Check, Empty, Icon, Pending, Ticket } from "../components/ui";
 import { useChain, useNow } from "../lib/app";
-import { ada, clock, day } from "../lib/format";
-import { phaseLabel, phaseOf } from "../lib/phase";
+import { type EventSummary, loadSummaries } from "../lib/data";
+import { phaseOf } from "../lib/phase";
 import { href } from "../lib/routes";
+
+const FILTERS = [
+  ["upcoming", "Upcoming"],
+  ["free", "Free"],
+  ["paid", "Paid"],
+  ["past", "Past"],
+] as const;
+type Filter = (typeof FILTERS)[number][0];
 
 export function HomePage() {
   return (
-    <main>
+    <main tabIndex={-1}>
       <section className="hero band">
         <div>
           <h1>
@@ -17,12 +26,24 @@ export function HomePage() {
             Show up. Get it back.
           </h1>
           <p>
-            Reserve your place with ADA. Check in at the door and the contract sends it straight
-            back, with a badge to prove you came.
+            Events people actually turn up to. Guests leave a small deposit in ADA, and get it back
+            when they check in.
           </p>
-          <a className="button" href={href.create}>
-            Create an event
-          </a>
+          <div className="buttons">
+            <a
+              className="button on-blue"
+              href="#events"
+              onClick={(click) => {
+                click.preventDefault();
+                document.getElementById("events")?.scrollIntoView({ behavior: "smooth" });
+              }}
+            >
+              Find an event
+            </a>
+            <a className="button ghost" href={href.create}>
+              Host an event
+            </a>
+          </div>
         </div>
         <div className="stack-art" aria-hidden="true">
           <Ticket className="t3">&nbsp;</Ticket>
@@ -36,77 +57,111 @@ export function HomePage() {
       </section>
       <Events />
       <section className="outcomes band">
-        <h2>Three things can happen to your deposit</h2>
+        <h2>What happens to your deposit</h2>
         <div className="three">
           <div>
-            <h3>You check in</h3>
-            <p>It comes back to your wallet at the door, along with a badge NFT.</p>
+            <h3>You come</h3>
+            <p>You get it back at the door, with a badge that proves you were there.</p>
           </div>
           <div>
-            <h3>You don’t show up</h3>
-            <p>It goes to the organizer, who held a place for you.</p>
+            <h3>You don’t come</h3>
+            <p>It goes to the event, which held a seat for you.</p>
           </div>
           <div>
             <h3>The event is cancelled</h3>
-            <p>You get everything back. Nobody can stop the refund.</p>
+            <p>You get everything back. The organizer can’t keep it.</p>
           </div>
         </div>
+        <a href={href.how}>See how it works</a>
       </section>
     </main>
   );
 }
 
+function matches({ event, details }: EventSummary, filter: Filter, search: string, now: number) {
+  const { record } = event;
+  // Unlisted events are found by their link only.
+  if (details.unlisted || record.status === "cancelled") return false;
+  const isPast = phaseOf(record, now) === "closed";
+  if (isPast !== (filter === "past")) return false;
+  if (filter === "free" && record.ticketPrice > 0n) return false;
+  if (filter === "paid" && record.ticketPrice === 0n) return false;
+  const text = [record.name, details.place, details.host].join(" ").toLowerCase();
+  return search
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word));
+}
+
 function Events() {
-  const { data, problem, reload } = useChain("events", (chain) =>
-    chain.seatlockFor().listEvents(),
-  );
+  const { data, problem, reload } = useChain("events", loadSummaries);
   const now = useNow();
-  const order = (event: SeatLockEvent) => {
-    const phase = phaseOf(event.record, now);
-    const isOver = phase === "closed" || phase === "cancelled";
-    return isOver ? 1e14 - event.record.eventStart / 1e3 : event.record.eventStart;
-  };
-  const events = data?.slice().sort((a, b) => order(a) - order(b));
+  const [filter, setFilter] = useState<Filter>("upcoming");
+  const [search, setSearch] = useState("");
+  const shown = data
+    ?.filter((summary) => matches(summary, filter, search, now))
+    .sort((a, b) => {
+      const order = a.event.record.eventStart - b.event.record.eventStart;
+      return filter === "past" ? -order : order;
+    });
   return (
     <section className="band" id="events">
-      <h2>Events</h2>
-      {!events && <Pending problem={problem} reload={reload} />}
-      {events?.length === 0 && (
-        <div className="notice">
-          <p>No events yet. Yours could be the first.</p>
-          <a className="button" href={href.create}>
-            Create an event
-          </a>
-        </div>
-      )}
-      <div className="events">
-        {events?.map((event) => (
-          <EventTicket key={event.eventId} event={event} now={now} />
+      <div className="section-head">
+        <h2>Events</h2>
+        {data && data.length > 0 && (
+          <div className="filters">
+            <label className="search">
+              <Icon name="search" />
+              <span className="hidden">Search events</span>
+              <input
+                type="search"
+                placeholder="Name or place"
+                value={search}
+                onChange={({ target }) => setSearch(target.value)}
+              />
+            </label>
+            <div className="segments" role="group" aria-label="Which events">
+              {FILTERS.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={filter === id}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {!shown && <Pending problem={problem} reload={reload} shape="cards" />}
+      {shown?.length === 0 &&
+        (search || filter !== "upcoming" ? (
+          <Empty title="No events match">
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setFilter("upcoming");
+              }}
+            >
+              Show upcoming events
+            </button>
+          </Empty>
+        ) : (
+          <Empty title="No upcoming events yet">
+            <p>Host the first one. It takes about two minutes.</p>
+            <a className="button primary" href={href.create}>
+              Create an event
+            </a>
+          </Empty>
+        ))}
+      <div className="cards">
+        {shown?.map((summary) => (
+          <EventCard key={summary.event.eventId} summary={summary} now={now} />
         ))}
       </div>
     </section>
-  );
-}
-
-export function EventTicket({ event, now }: { event: SeatLockEvent; now: number }) {
-  const { record, eventId } = event;
-  const phase = phaseOf(record, now);
-  return (
-    <a className={`event-link ${phase}`} href={href.event(eventId)}>
-      <Ticket
-        stub={
-          <>
-            <strong>{ada(record.deposit + record.ticketPrice)}</strong>
-            <span>{record.ticketPrice > 0n ? "ticket and deposit" : "refundable deposit"}</span>
-          </>
-        }
-      >
-        <small>
-          {day(record.eventStart)}, {clock(record.eventStart)}
-        </small>
-        <h3>{record.name}</h3>
-        <span className="phase">{phaseLabel(record, now)}</span>
-      </Ticket>
-    </a>
   );
 }

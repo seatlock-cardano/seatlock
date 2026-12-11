@@ -8,6 +8,9 @@ export type Route =
   | { page: "home" }
   | { page: "create" }
   | { page: "tickets" }
+  | { page: "hosting" }
+  | { page: "how" }
+  | { page: "manage"; eventId: string; isNew: boolean }
   | { page: "event"; eventId: string }
   | { page: "door"; eventId: string; seat?: OutRef; doorKey?: string }
   | { page: "claim"; eventId: string; seat: OutRef; approval: Approval }
@@ -22,8 +25,12 @@ export function parseRoute(hash: string): Route {
   if (path === "") return { page: "home" };
   if (path === "create") return { page: "create" };
   if (path === "tickets") return { page: "tickets" };
+  if (path === "hosting") return { page: "hosting" };
+  if (path === "how") return { page: "how" };
   let m = match(`event/${EVENT}`, path);
   if (m) return { page: "event", eventId: m[1]! };
+  m = match(`manage/${EVENT}(/new)?`, path);
+  if (m) return { page: "manage", eventId: m[1]!, isNew: m[2] !== undefined };
   m = match(`door/${EVENT}(?:/${SEAT}|/key/([0-9a-f]{64}))?`, path);
   if (m) {
     return {
@@ -51,6 +58,11 @@ export const href = {
   home: "#/",
   create: "#/create",
   tickets: "#/tickets",
+  hosting: "#/hosting",
+  how: "#/how",
+  manage: (eventId: string) => `#/manage/${eventId}`,
+  /** The manage page, celebrating an event just created. */
+  created: (eventId: string) => `#/manage/${eventId}/new`,
   event: (eventId: string) => `#/event/${eventId}`,
   door: (eventId: string) => `#/door/${eventId}`,
   /** What a ticket's QR code opens: this seat, at the door. */

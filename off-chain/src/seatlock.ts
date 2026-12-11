@@ -12,6 +12,7 @@ import {
   guard,
   minCoin,
   mConStr0,
+  metadata,
   mint,
   type NetworkInput,
   output,
@@ -38,6 +39,14 @@ import {
   tryDecode,
   vaultRedeemer,
 } from "./data.js";
+import {
+  DETAILS_LABEL,
+  detailsFromMetadata,
+  detailsProblems,
+  detailsToMetadata,
+  type EventDetails,
+  fetchMetadata,
+} from "./details.js";
 import {
   EVENT_TOKEN_NAME,
   eventIdOf,
@@ -92,7 +101,10 @@ export type Deployment = {
 
 /** What an organizer decides. Anything in `DEFAULT_TERMS` can be left out. */
 export type NewEvent = Omit<EventTerms, "organizer" | "beneficiary" | keyof typeof DEFAULT_TERMS> &
-  Partial<Pick<EventTerms, "beneficiary" | keyof typeof DEFAULT_TERMS>>;
+  Partial<Pick<EventTerms, "beneficiary" | keyof typeof DEFAULT_TERMS>> & {
+    /** What to tell people about it. */
+    details?: EventDetails;
+  };
 
 /** A payout vesting to the connected wallet. */
 export type Payout = {
@@ -200,10 +212,11 @@ export class SeatLock {
 
   // ------------------------------------------------------------------- Reading
 
-  /** The connected wallet's address, which its seats and events belong to. */
-  async walletIdentity(): Promise<{ address: string; keyHash: string }> {
-    const { changeAddress, keyHash } = await this.payer();
-    return { address: changeAddress, keyHash };
+  /** The connected wallet's address, which its seats and events belong to, and its ADA. */
+  async walletIdentity(): Promise<{ address: string; keyHash: string; lovelace: bigint }> {
+    const { changeAddress, keyHash, utxos } = await this.payer();
+    const lovelace = utxos.reduce((sum, utxo) => sum + BigInt(utxo.value.lovelace ?? 0), 0n);
+    return { address: changeAddress, keyHash, lovelace };
   }
 
   /** The chain's clock, in POSIX milliseconds. */
@@ -225,17 +238,53 @@ export class SeatLock {
     return utxos.flatMap((utxo) => readEvent(utxo) ?? []);
   }
 
+  /** What each event's organizer says about it, by event id. */
+  async readDetails(events: readonly SeatLockEvent[]): Promise<Map<string, EventDetails>> {
+    const found = await fetchMetadata(
+      this.provider,
+      events.map((event) => event.utxo.input.txHash),
+    );
+    return new Map(
+      events.map(({ eventId, utxo }) => [
+        eventId,
+        detailsFromMetadata(eventId, found.get(utxo.input.txHash)),
+      ]),
+    );
+  }
+
   /**
    * An event's registrations. Anyone can send a UTxO to the vault, so check
    * `isWellFormed` before counting one.
    */
   async listSeats(event: SeatLockEvent): Promise<Seat[]> {
-    return (await this.allSeats()).filter((seat) => seat.eventId === event.eventId);
+    return (await this.listAllSeats()).filter((seat) => seat.eventId === event.eventId);
+  }
+
+  /** Every registration at every event. See `listSeats`. */
+  async listAllSeats(): Promise<Seat[]> {
+    return (await this.readVault()).flatMap(({ utxo, datum }) => {
+      if (datum.kind !== "seat") return [];
+      const { eventId, attendee, attendeeKeyHash } = datum;
+      return [{ ref: refOf(utxo), eventId, attendee, attendeeKeyHash, utxo }];
+    });
+  }
+
+  /** The events an address has a badge for. */
+  async listBadges(
+    attendee: string,
+    events: readonly SeatLockEvent[],
+  ): Promise<SeatLockEvent[]> {
+    const utxos = await this.provider.fetchAddressUTxOs(attendee);
+    const held = new Set(utxos.flatMap((utxo) => utxo.output.amount.map((a) => a.unit)));
+    const keyHash = keyHashOf(attendee);
+    return events.filter(({ eventId }) =>
+      held.has(this.badgePolicyId + badgeName(eventId, keyHash)),
+    );
   }
 
   /** Every seat held by an address, at any event. */
   async listSeatsOf(attendee: string): Promise<Seat[]> {
-    return (await this.allSeats()).filter((seat) => seat.attendee === attendee);
+    return (await this.listAllSeats()).filter((seat) => seat.attendee === attendee);
   }
 
   /** Ticket money of an event waiting to be settled, largest first. */
@@ -276,7 +325,10 @@ export class SeatLock {
   // ----------------------------------------------------------------- Organizer
 
   /** Create an event. The wallet becomes its organizer. */
-  async createEvent(input: NewEvent): Promise<{ built: BuiltTx; eventId: string }> {
+  async createEvent({
+    details = {},
+    ...input
+  }: NewEvent): Promise<{ built: BuiltTx; eventId: string }> {
     const { wallet, keyHash, utxos } = await this.payer();
     const first = utxos[0];
     if (first === undefined) throw new Error("The wallet is empty.");
@@ -289,7 +341,7 @@ export class SeatLock {
       organizer: keyHash,
       status: "active",
     };
-    const problems = termsProblems(record);
+    const problems = [...termsProblems(record), ...detailsProblems(details)];
     if (problems.length > 0) throw new Error(problems.join(" "));
 
     const nft = eventNftScript(seed);
@@ -306,6 +358,7 @@ export class SeatLock {
           value: { [nft.hash + EVENT_TOKEN_NAME]: 1n },
           datum: inline(eventToData(record)),
         }),
+        this.detailsPart(nft.hash, details),
       ],
       { payer: wallet },
     );
@@ -314,10 +367,29 @@ export class SeatLock {
 
   /** Replace the key that signs check-ins, for example if a scanner is lost. */
   async updateScanner(event: SeatLockEvent, scannerKey: string): Promise<BuiltTx> {
-    return this.updateEvent(event, eventRedeemer.updateScanner(scannerKey), {
-      ...event.record,
-      scannerKey,
-    });
+    return this.updateEvent(
+      event,
+      eventRedeemer.updateScanner(scannerKey),
+      { ...event.record, scannerKey },
+      await this.currentDetails(event),
+    );
+  }
+
+  /**
+   * Replace what people are told about an event. It re-sets the same scanner
+   * key, which is the one change the event script allows that changes nothing.
+   *
+   * This moves the event's UTxO, so a check-in being sent at the same moment
+   * fails and has to be sent again.
+   */
+  async updateDetails(event: SeatLockEvent, details: EventDetails): Promise<BuiltTx> {
+    const { scannerKey } = event.record;
+    return this.updateEvent(
+      event,
+      eventRedeemer.updateScanner(scannerKey),
+      event.record,
+      details,
+    );
   }
 
   /** Cancel an event before it starts. Every seat can then be refunded. */
@@ -330,6 +402,7 @@ export class SeatLock {
       event,
       eventRedeemer.cancel(),
       { ...event.record, status: "cancelled" },
+      await this.currentDetails(event),
       validity({ until: Math.min(event.record.eventStart, now + TTL_MS) }),
     );
   }
@@ -539,14 +612,6 @@ export class SeatLock {
     });
   }
 
-  private async allSeats(): Promise<Seat[]> {
-    return (await this.readVault()).flatMap(({ utxo, datum }) => {
-      if (datum.kind !== "seat") return [];
-      const { eventId, attendee, attendeeKeyHash } = datum;
-      return [{ ref: refOf(utxo), eventId, attendee, attendeeKeyHash, utxo }];
-    });
-  }
-
   private checkEvent(event: SeatLockEvent, seat: Seat): void {
     if (seat.eventId !== event.eventId) {
       throw new Error(`Seat ${formatOutRef(seat.ref)} is for another event.`);
@@ -577,10 +642,11 @@ export class SeatLock {
     event: SeatLockEvent,
     redeemer: Data,
     record: EventRecord,
+    details: EventDetails,
     ...extra: PartEntry[]
   ): Promise<BuiltTx> {
     const { wallet, keyHash } = await this.payer();
-    const problems = termsProblems(record);
+    const problems = [...termsProblems(record), ...detailsProblems(details)];
     if (problems.length > 0) throw new Error(problems.join(" "));
     return this.builder.build(
       [
@@ -595,10 +661,20 @@ export class SeatLock {
           datum: inline(eventToData(record)),
         }),
         guard.pubKey({ keyHash }),
+        this.detailsPart(event.eventId, details),
         extra,
       ],
       { payer: wallet },
     );
+  }
+
+  private async currentDetails(event: SeatLockEvent): Promise<EventDetails> {
+    return (await this.readDetails([event])).get(event.eventId) ?? {};
+  }
+
+  private detailsPart(eventId: string, details: EventDetails): PartEntry {
+    const value = detailsToMetadata(eventId, details);
+    return value !== null && metadata({ metadataLabel: DETAILS_LABEL, value });
   }
 
   private revenueOutput(event: SeatLockEvent, seat: Seat, lovelace: bigint): PartEntry {
