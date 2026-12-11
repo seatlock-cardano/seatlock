@@ -15,6 +15,8 @@ pub const min_lovelace = 2_000_000
 
 pub const max_bps = 10_000
 
+pub const max_name_length = 64
+
 pub fn has_event_nft(value: Assets, event_id: PolicyId) -> Bool {
   assets.quantity_of(value, event_id, token_name) == 1
 }
@@ -40,7 +42,10 @@ pub fn is_well_formed(event: EventDatum) -> Bool {
     VerificationKey(hash) -> hash
     Script(hash) -> hash
   }
+  let name_length = bytearray.length(event.name)
   and {
+    name_length > 0,
+    name_length <= max_name_length,
     bytearray.length(event.organizer) == 28,
     bytearray.length(beneficiary) == 28,
     is_scanner_key(event.scanner_key),

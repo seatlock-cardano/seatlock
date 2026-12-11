@@ -1,7 +1,7 @@
 {
   "name": "seatlock-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for seatlock — importable as a library",
+  "description": "SeatLock transactions, as a library and a command line",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -42,6 +42,8 @@
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
     "@meshsdk/core": "2.0.1",
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
     "dotenv": "^16.4.0"
   },
   "devDependencies": {

@@ -12,6 +12,9 @@ devnet/.yaci-devnet.log
 devnet/logs/
 devnet/yaci-cli.history
 
+# A devnet's deployment (other networks' are committed)
+off-chain/deployments/devnet.json
+
 # Dependencies
 node_modules/
 

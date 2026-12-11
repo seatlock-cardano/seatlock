@@ -23,9 +23,9 @@ SeatLock turns each registration into a **seat**: ADA locked in a Cardano script
 and released according to what happens at the event.
 
 > [!WARNING]
-> SeatLock is in development and has not been audited. Its validators are written
-> and tested, but not deployed. The off-chain code is still the `cardano-init`
-> gift-card example. Do not use it with real funds.
+> SeatLock is in development and has not been audited. Its validators and
+> transactions are written and tested on a local devnet, but not deployed. Do not
+> use it with real funds.
 
 ## How it works
 
@@ -51,7 +51,7 @@ default. The protocol has an emergency pause, which never blocks check-ins or re
   <img src="brand/images/architecture-light.png" alt="The event_nft policy creates each event record, held by the event script. The vault reads the event record and the contracts-library Settings pause. It sends deposits, refunds and badges to attendees, forfeited deposits to the organizer, fees to the platform, and event revenue to contracts-library linear vesting." width="100%">
 </picture>
 
-This is the planned design. The emergency pause and vesting come from IOG's
+The emergency pause and vesting come from IOG's
 [contracts-library](https://github.com/input-output-hk/contracts-library). Read
 the [protocol specification](spec/seatlock.md) for the validators, transactions,
 invariants and known limitations.
@@ -70,10 +70,17 @@ just build
 just test
 ```
 
-To test against a local chain, run `just test-integration`. To submit
-transactions, copy `off-chain/.env.example` to `off-chain/.env.local` and fill it
-in with a throwaway wallet. Run `just -f <directory>/Justfile --list` to see a
-component's commands.
+To test against a local chain, run `just test-integration`. It runs whole events
+on a throwaway devnet, so it takes several minutes.
+
+To submit transactions, copy `off-chain/.env.example` to `off-chain/.env.local`
+and fill in a throwaway wallet and a Blockfrost, Koios or Demeter key. Then:
+
+```bash
+cd off-chain
+just deploy     # set up the protocol
+just run help   # list the commands: create, register, approve, claim, ...
+```
 
 The network is set by `CARDANO_NETWORK` in [`.env`](.env), currently `preprod`.
 

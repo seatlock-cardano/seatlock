@@ -14,7 +14,7 @@ It is a development/testing tool, never deployed, which is why it fills the
 | Command | What it does |
 |---|---|
 | `just test` | **Self-contained.** Spins up a throwaway devnet, runs the integration test against it, then tears it down — one command, no `just dev` first. If `yaci-devkit` isn't installed, it skips and passes (so CI without it stays green). |
-| `just dev` | Start a **persistent** devnet (for iterating on transactions with the off-chain `create`/`redeem`) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
+| `just dev` | Start a **persistent** devnet (for trying transactions with the off-chain commands) and write its connection details into `../.env`. Long-running — Ctrl-C to stop. |
 | `just clean` | Stop the devnet and clear the connection details from `../.env`. |
 | `just build` | No-op (a devnet has nothing to build). |
 
@@ -35,7 +35,7 @@ YACI_ADMIN_URL=http://localhost:10000
 
 Off-chain components read `INDEXER_URL` and, when it is set, talk to this local
 devnet (MeshJS uses its `YaciProvider`); when it is absent they fall back to a
-public provider (Demeter's Blockfrost-compatible API). Nothing about the off-chain code is
+public provider (Blockfrost, Koios or Demeter). Nothing about the off-chain code is
 Yaci-specific — it just reacts to the presence of `INDEXER_URL`. This is the
 interface contract's connection seam, owned by whichever component provisions a
 local endpoint.

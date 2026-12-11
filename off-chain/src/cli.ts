@@ -1,249 +1,398 @@
-import { getBundledValidators, hasBundledBlueprint } from "./contract.js";
+import { parseArgs } from "node:util";
+
+import { type BuiltTx, deserializeAddress } from "@meshsdk/core";
+
+import { newScannerKey, signApproval } from "./approval.js";
+import { hasBundledBlueprint } from "./blueprint.js";
 import {
-  createGiftCardContractFromEnv,
-  createWalletFromEnv,
-  DEPLOYMENT_FILE,
-  type GiftCardEnv,
+  connect,
+  connectTo,
+  deploymentFile,
   loadDeployment,
   loadEnv,
-  resolveNetwork,
+  type NodeProvider,
   saveDeployment,
+  type SeatLockEnv,
+  submit,
   topupOnDevnet,
   waitForTx,
   waitUntil,
 } from "./node.js";
+import { formatOutRef } from "./scripts.js";
+import { isWellFormed, MAX_BATCH, type SeatLock } from "./seatlock.js";
 import { launchSettings } from "./settings.js";
+import type { Seat, SeatLockEvent } from "./types.js";
 
-// Runnable entry point for `just dev` / `npm start` and the Settings and gift
-// card commands. It submits real transactions when the blueprint is bundled and
-// the required environment variables are present, and degrades to guidance
-// otherwise. The blueprint is bundled from ../blueprint/plutus.json before this
-// runs (the npm "pre" hooks call scripts/bundle-blueprint.mjs).
-//
-//   npm start                                 # status: blueprint + env + settings
-//   npx tsx src/cli.ts settings-init [delayMs] # launch the Settings instance
-//   npx tsx src/cli.ts pause | unpause         # propose + apply the pause flag
-//   npx tsx src/cli.ts create <name> <lovelace>
-//   npx tsx src/cli.ts redeem <createTxHash>
+const USAGE = `SeatLock commands:
 
-async function printStatus(): Promise<void> {
+  status                                  Blueprint, configuration and addresses
+  deploy [--fee-address <addr>]           Set up the protocol (defaults to your address)
+  pause | unpause                         Emergency pause
+
+Organizer:
+  scanner-key                             Make a key pair for the door scanners
+  create --name <name> --deposit <ada> --start <time> --end <time> --deadline <time>
+         --scanner <public key> [--price <ada>]
+                                          Create an event; prints its id
+  events                                  List every event
+  event <event>                           Show an event and its seats
+  set-scanner <event> <public key>        Replace the scanner key
+  cancel <event>                          Cancel an event before it starts
+  sweep <event>                           Forfeit no-shows, after check-in closes
+  settle <event>                          Pay out ticket revenue, into vesting
+  payouts                                 Show what is vesting to you
+  claim-payout <payout>                   Withdraw what has vested
+
+Attendee:
+  register <event>                        Lock a seat
+  claim <event> <seat> <signature> [--no-badge]
+                                          Check in
+  refund <event>                          Refund every seat of a cancelled event
+
+Door scanner:
+  approve <event> <seat> [--no-badge]     Sign a check-in (needs SCANNER_KEY)
+
+<event> is an event id. <seat> and <payout> look like
+<transaction hash>#<output index>.
+<time> is ISO 8601, for example 2026-12-13T14:00:00Z.`;
+
+const ada = (lovelace: bigint) => `${Number(lovelace) / 1e6} ADA`;
+const time = (ms: number) => new Date(ms).toISOString();
+
+function parseAda(text: string | undefined, name: string): bigint {
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(text ?? "");
+  if (!match) throw new Error(`--${name} must be an amount in ADA, such as 10 or 2.5`);
+  return BigInt(match[1]!) * 1_000_000n + BigInt((match[2] ?? "").padEnd(6, "0"));
+}
+
+function parseTime(text: string | undefined, name: string): number {
+  const ms = Date.parse(text ?? "");
+  if (Number.isNaN(ms)) throw new Error(`--${name} must be a time, such as 2026-12-13T14:00:00Z`);
+  return ms;
+}
+
+function requireEnv(): SeatLockEnv {
   if (!hasBundledBlueprint()) {
-    console.log("No blueprint bundled.");
-    console.log(
-      "Build the on-chain component first:  just -f ../on-chain/Justfile build",
-    );
-    return;
+    throw new Error("No blueprint bundled. Run `just build` from the project root first.");
   }
-
-  const { giftCard, redeem } = getBundledValidators();
-  console.log("Bundled on-chain blueprint:");
-  console.log(`  gift_card (mint):  ${giftCard.length} hex chars`);
-  console.log(`  redeem    (spend): ${redeem.length} hex chars`);
-  console.log("");
-
-  const env = loadEnv();
-  if (!env.ok) {
-    console.log("To submit transactions, set the following (see .env.example):");
-    for (const key of env.missing) console.log(`  - ${key}`);
-    return;
+  const result = loadEnv();
+  if (!result.ok) {
+    throw new Error(`Missing configuration: ${result.missing.join(", ")}. See .env.example.`);
   }
-
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    console.log("Environment ready. No Settings instance yet; launch one with:");
-    console.log("  npx tsx src/cli.ts settings-init");
-    return;
-  }
-  const { settings } = await createGiftCardContractFromEnv({ env: env.env, deployment });
-  try {
-    const state = await settings.read();
-    console.log(`Settings: pause_protocol = ${state.paused}`);
-    if (state.pending) {
-      const at = new Date(state.pending.applyAfter).toISOString();
-      console.log(`  pending: pause_protocol = ${state.pending.paused} (apply after ${at})`);
-    }
-  } catch (err) {
-    console.log(err instanceof Error ? err.message : String(err));
-  }
+  return result.env;
 }
 
-function requireEnv(): GiftCardEnv {
-  if (!hasBundledBlueprint()) {
-    throw new Error(
-      "No blueprint bundled. Build on-chain first: " +
-        "just -f ../on-chain/Justfile build",
-    );
-  }
-  const env = loadEnv();
-  if (!env.ok) {
-    throw new Error(
-      `Missing required configuration: ${env.missing.join(", ")}. ` +
-        "See .env.example.",
-    );
-  }
-  return env.env;
-}
-
-async function connect() {
+async function open() {
   const env = requireEnv();
-  const deployment = loadDeployment();
-  if (deployment === null) {
-    throw new Error(
-      `No Settings instance (${DEPLOYMENT_FILE} missing). Launch one first: ` +
-        "npx tsx src/cli.ts settings-init",
-    );
-  }
-  return createGiftCardContractFromEnv({ env, deployment });
+  const path = deploymentFile(env);
+  const deployment = loadDeployment(path);
+  if (deployment === null) throw new Error(`Not deployed (${path} not found). Run \`just deploy\`.`);
+  const connection = await connectTo(env, deployment);
+  return { ...connection, address: await connection.wallet.getChangeAddress() };
 }
 
-async function settingsInit(applyDelay: number): Promise<void> {
-  const env = requireEnv();
-  const { wallet, provider } = await createWalletFromEnv(env);
-
-  // On a local devnet, top the wallet up from the faucet so a fresh wallet has
-  // funds + collateral. Amount is in ADA. No-op (and not needed) on Blockfrost.
-  const address = await wallet.getChangeAddress();
-  if (await topupOnDevnet(provider, address, "10000")) {
-    console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-  }
-
-  const { built, deployment } = await launchSettings({
-    provider,
-    wallet,
-    network: await resolveNetwork(env, provider),
-    applyDelay,
-  });
+/** Sign, submit, and wait until the chain and `address` show the result. */
+async function send(
+  built: BuiltTx,
+  { provider, address }: { provider: NodeProvider; address: string },
+): Promise<void> {
   await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-  saveDeployment(deployment);
+  await submit(built);
+  console.log(`Submitted ${built.txHash}; waiting for it to be confirmed...`);
+  await waitForTx(provider, built.txHash, address);
+}
 
-  console.log("Settings launched with pause_protocol = false.");
-  console.log(`  tx: ${txHash}`);
-  console.log(`  saved to ${DEPLOYMENT_FILE}; gift cards are bound to it.`);
+async function getEvent(seatlock: SeatLock, eventId: string): Promise<SeatLockEvent> {
+  const event = await seatlock.getEvent(eventId);
+  if (event === null) throw new Error(`No event found with the id "${eventId}".`);
+  return event;
+}
+
+async function getSeat(seatlock: SeatLock, event: SeatLockEvent, code: string): Promise<Seat> {
+  const seat = (await seatlock.listSeats(event)).find((s) => formatOutRef(s.ref) === code);
+  if (seat === undefined) throw new Error(`No seat ${code} at this event.`);
+  return seat;
+}
+
+async function status(): Promise<void> {
+  if (!hasBundledBlueprint()) {
+    console.log("No blueprint bundled. Run `just build` from the project root.");
+    return;
+  }
+  const result = loadEnv();
+  if (!result.ok) {
+    console.log("The validators are built. To submit transactions, set (see .env.example):");
+    for (const key of result.missing) console.log(`  - ${key}`);
+    return;
+  }
+  const path = deploymentFile(result.env);
+  if (loadDeployment(path) === null) {
+    console.log(`Configured, but not deployed (${path} not found). Run \`just deploy\`.`);
+    return;
+  }
+  const { seatlock, settings, address } = await open();
+  console.log(`Wallet        ${address}`);
+  console.log(`Event script  ${seatlock.eventAddress}`);
+  console.log(`Vault script  ${seatlock.vaultAddress}`);
+  console.log(`Badge policy  ${seatlock.badgePolicyId}`);
+  const { paused, pending } = await settings.read();
+  console.log(`Paused        ${paused}`);
+  if (pending) {
+    console.log(`  pending: ${pending.paused}, from ${time(pending.applyAfter)}`);
+  }
+}
+
+async function deploy(feeAddress?: string): Promise<void> {
+  const env = requireEnv();
+  const path = deploymentFile(env);
+  if (env.provider.kind !== "yaci" && loadDeployment(path) !== null) {
+    throw new Error(`Already deployed (${path}). Delete that file to deploy again.`);
+  }
+  const connection = await connect(env);
+  const address = await connection.wallet.getChangeAddress();
+  deserializeAddress(feeAddress ?? address); // reject a bad address before launching
+  if (await topupOnDevnet(connection.provider, address, "10000")) {
+    console.log("Funded your wallet from the devnet faucet.");
+  }
+  const { built, deployment } = await launchSettings({ ...connection, applyDelay: 0 });
+  await send(built, { provider: connection.provider, address });
+  saveDeployment({ settings: deployment, feeAddress: feeAddress ?? address }, path);
+  console.log(`Deployed. Saved to ${path}.\n`);
+  await status();
 }
 
 async function setPaused(paused: boolean): Promise<void> {
-  const { settings, provider, wallet } = await connect();
-  const address = await wallet.getChangeAddress();
+  const session = await open();
+  const { settings, provider } = session;
 
-  // The settings validator rejects a proposal that doesn't change the value.
+  // The Settings validator rejects a proposal that changes nothing.
   const state = await settings.read();
   if (state.paused === paused && state.pending === null) {
-    console.log(`Already pause_protocol = ${paused}; nothing to do.`);
+    console.log(`Already ${paused ? "paused" : "running"}; nothing to do.`);
     return;
   }
-
   let applyAfter: number;
   if (state.pending?.paused === paused) {
     applyAfter = state.pending.applyAfter;
-    console.log(`pause_protocol = ${paused} is already proposed; applying it.`);
   } else {
     const proposal = await settings.proposePaused(paused);
-    await proposal.built.sign();
-    await proposal.built.submit();
-    const proposeTx = proposal.built.txHash;
-    console.log(`Proposed pause_protocol = ${paused}.`);
-    console.log(`  tx: ${proposeTx}`);
-    await waitForTx(provider, proposeTx, address);
+    await send(proposal.built, session);
     applyAfter = proposal.applyAfter;
   }
-
-  console.log(`Waiting until ${new Date(applyAfter).toISOString()} to apply it…`);
+  console.log(`Proposed. Waiting until ${time(applyAfter)} to apply it...`);
   await waitUntil(provider, applyAfter);
-
-  const apply = await settings.apply();
-  await apply.sign();
-  await apply.submit();
-  const applyTx = apply.txHash;
-  await waitForTx(provider, applyTx, address);
-  console.log(`Applied: pause_protocol = ${paused}.`);
-  console.log(`  tx: ${applyTx}`);
+  await send(await settings.apply(), session);
+  console.log(paused ? "Paused." : "Running.");
 }
 
-async function create(tokenName: string, lovelace: string): Promise<void> {
-  const { contract, wallet, provider } = await connect();
-
-  const address = await wallet.getChangeAddress();
-  const topped = await topupOnDevnet(provider, address, "10000"); // 10,000 ADA
-  if (topped) console.log(`Funded ${address.slice(0, 20)}… from the devnet faucet.`);
-
-  const built = await contract.createGiftCard(tokenName, { lovelace: BigInt(lovelace) });
-  await built.sign(); // the wallet signs
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, address);
-
-  console.log(`Gift card "${tokenName}" created.`);
-  console.log(`  tx: ${txHash}`);
-  console.log("Redeem it with:");
-  console.log(`  npx tsx src/cli.ts redeem ${txHash}`);
-}
-
-async function redeem(createTxHash: string): Promise<void> {
-  const { contract, provider, wallet } = await connect();
-
-  const giftCardUtxo = await contract.getGiftCardUtxo(createTxHash);
-  if (giftCardUtxo === undefined) {
-    throw new Error(
-      `No gift-card UTxO (output with an inline datum) found in tx ${createTxHash}.`,
-    );
+async function showEvent(eventId: string): Promise<void> {
+  const { seatlock } = await open();
+  const event = await getEvent(seatlock, eventId);
+  const { record } = event;
+  const seats = await seatlock.listSeats(event);
+  const revenue = await seatlock.listRevenue(event);
+  console.log(`Event id      ${event.eventId}`);
+  console.log(`Name          ${record.name}`);
+  console.log(`Status        ${record.status}`);
+  console.log(`Deposit       ${ada(record.deposit)}`);
+  console.log(`Ticket price  ${ada(record.ticketPrice)}`);
+  console.log(`Starts        ${time(record.eventStart)}`);
+  console.log(`Ends          ${time(record.eventEnd)}`);
+  console.log(`Check-in ends ${time(record.claimDeadline)}`);
+  console.log(`Settles from  ${time(record.eventEnd + record.settleDelay)}`);
+  console.log(`Vests over    ${record.vestingDuration / 3_600_000} hours`);
+  console.log(`Revenue       ${ada(revenue.reduce((sum, r) => sum + r.lovelace, 0n))}`);
+  console.log(`Seats         ${seats.length}`);
+  for (const seat of seats) {
+    const note = isWellFormed(seat, record) ? "" : "  (wrong amount: refund only)";
+    console.log(`  ${formatOutRef(seat.ref)}  ${seat.attendee}${note}`);
   }
+}
 
-  const built = await contract.redeemGiftCard(giftCardUtxo);
-  await built.sign();
-  await built.submit();
-  const { txHash } = built;
-  await waitForTx(provider, txHash, await wallet.getChangeAddress());
-
-  console.log("Gift card redeemed; assets released to your wallet.");
-  console.log(`  tx: ${txHash}`);
+/** The first batch that fits in a transaction, saying so if there is more. */
+function firstBatch<T>(items: readonly T[], name: string): T[] {
+  if (items.length > MAX_BATCH) {
+    console.log(`Processing ${MAX_BATCH} of ${items.length} ${name}. Run this again for the rest.`);
+  }
+  return items.slice(0, MAX_BATCH);
 }
 
 async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      "fee-address": { type: "string" },
+      name: { type: "string" },
+      deposit: { type: "string" },
+      price: { type: "string", default: "0" },
+      start: { type: "string" },
+      end: { type: "string" },
+      deadline: { type: "string" },
+      scanner: { type: "string" },
+      "no-badge": { type: "boolean", default: false },
+      help: { type: "boolean", default: false },
+    },
+  });
+  const [command = "status", ...args] = positionals;
+  const arg = (index: number): string => {
+    const value = args[index];
+    if (value === undefined) throw new Error(`"${command}" needs more arguments.\n\n${USAGE}`);
+    return value;
+  };
+  if (values.help || command === "help") {
+    console.log(USAGE);
+    return;
+  }
 
   switch (command) {
-    case undefined:
     case "status":
-      await printStatus();
-      break;
-    case "settings-init": {
-      const delay = Number(args[0] ?? "0");
-      if (!Number.isSafeInteger(delay) || delay < 0) {
-        throw new Error("usage: settings-init [applyDelayMs]");
-      }
-      await settingsInit(delay);
-      break;
-    }
+      return status();
+    case "deploy":
+      return deploy(values["fee-address"]);
     case "pause":
-      await setPaused(true);
-      break;
+      return setPaused(true);
     case "unpause":
-      await setPaused(false);
-      break;
-    case "create":
-      if (args.length < 2) {
-        throw new Error("usage: create <tokenName> <lovelace>");
+      return setPaused(false);
+    case "events": {
+      const { seatlock } = await open();
+      const events = await seatlock.listEvents();
+      if (events.length === 0) console.log("No events yet.");
+      for (const { eventId, record } of events) {
+        console.log(`${eventId}  ${time(record.eventStart)}  ${record.status}  ${record.name}`);
       }
-      await create(args[0]!, args[1]!);
-      break;
-    case "redeem":
-      if (args.length < 1) {
-        throw new Error("usage: redeem <createTxHash>");
-      }
-      await redeem(args[0]!);
-      break;
-    default:
-      throw new Error(
-        `Unknown command "${command}". ` +
-          "Use: status | settings-init | pause | unpause | create | redeem",
+      return;
+    }
+    case "event":
+      return showEvent(arg(0));
+    case "scanner-key": {
+      const key = newScannerKey();
+      console.log(`Public key (for \`create --scanner\`):  ${key.publicKey}`);
+      console.log(`Secret key (SCANNER_KEY; keep it safe): ${key.secretKey}`);
+      return;
+    }
+    case "create": {
+      const terms = {
+        name: values.name ?? "",
+        deposit: parseAda(values.deposit, "deposit"),
+        ticketPrice: parseAda(values.price, "price"),
+        eventStart: parseTime(values.start, "start"),
+        eventEnd: parseTime(values.end, "end"),
+        claimDeadline: parseTime(values.deadline, "deadline"),
+        scannerKey: values.scanner ?? "",
+      };
+      const session = await open();
+      const { built, eventId } = await session.seatlock.createEvent(terms);
+      await send(built, session);
+      console.log(`Event created. Its id, to share with attendees:\n\n  ${eventId}`);
+      return;
+    }
+    case "register": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      const built = await session.seatlock.register(event);
+      await send(built, session);
+      const seat = (await session.seatlock.listSeats(event)).find(
+        (s) => s.ref.txHash === built.txHash,
       );
+      console.log(`Registered. Your seat:\n\n  ${seat ? formatOutRef(seat.ref) : built.txHash}`);
+      return;
+    }
+    case "approve": {
+      const { seatlock } = await open(); // loads .env.local
+      const key = (process.env.SCANNER_KEY ?? "").trim();
+      if (!key) throw new Error("Set SCANNER_KEY to the scanner's secret key.");
+      const event = await getEvent(seatlock, arg(0));
+      const seat = await getSeat(seatlock, event, arg(1));
+      if (seat.attendeeKeyHash === null) throw new Error("A script address cannot check in.");
+      const subject = {
+        eventId: event.eventId,
+        attendeeKeyHash: seat.attendeeKeyHash,
+        seat: seat.ref,
+      };
+      console.log(signApproval(key, subject, !values["no-badge"]).signature);
+      return;
+    }
+    case "claim": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      const seat = await getSeat(session.seatlock, event, arg(1));
+      const approval = { signature: arg(2), mintBadge: !values["no-badge"] };
+      await send(await session.seatlock.claim(event, seat, approval), session);
+      console.log("Checked in. The deposit is back with the attendee.");
+      return;
+    }
+    case "set-scanner": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      await send(await session.seatlock.updateScanner(event, arg(1)), session);
+      console.log("Scanner key replaced.");
+      return;
+    }
+    case "cancel": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      await send(await session.seatlock.cancelEvent(event), session);
+      console.log(`Cancelled. Refund the seats with: refund ${event.eventId}`);
+      return;
+    }
+    case "sweep": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      const seats = (await session.seatlock.listSeats(event)).filter((s) =>
+        isWellFormed(s, event.record),
+      );
+      await send(await session.seatlock.sweep(event, firstBatch(seats, "seats")), session);
+      console.log("Swept.");
+      return;
+    }
+    case "refund": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      const cancelled = event.record.status === "cancelled";
+      const seats = (await session.seatlock.listSeats(event)).filter(
+        (s) => cancelled || !isWellFormed(s, event.record),
+      );
+      await send(await session.seatlock.refund(event, firstBatch(seats, "seats")), session);
+      console.log("Refunded.");
+      return;
+    }
+    case "settle": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      const revenue = await session.seatlock.listRevenue(event);
+      const built = await session.seatlock.settle(event, firstBatch(revenue, "ticket payments"));
+      await send(built, session);
+      console.log("Settled. See the payout with: payouts");
+      return;
+    }
+    case "payouts": {
+      const { seatlock } = await open();
+      const payouts = await seatlock.listPayouts();
+      if (payouts.length === 0) console.log("Nothing is vesting to you.");
+      for (const p of payouts) {
+        console.log(
+          `${formatOutRef(p.ref)}  ${ada(p.claimable)} of ${ada(p.locked)} claimable; ` +
+            `all of it from ${time(p.terms.endTime)}`,
+        );
+      }
+      return;
+    }
+    case "claim-payout": {
+      const session = await open();
+      const payout = (await session.seatlock.listPayouts()).find(
+        (p) => formatOutRef(p.ref) === arg(0),
+      );
+      if (payout === undefined) throw new Error(`No payout ${arg(0)} is vesting to you.`);
+      await send(await session.seatlock.claimPayout(payout), session);
+      console.log("Withdrawn.");
+      return;
+    }
+    default:
+      throw new Error(`Unknown command "${command}".\n\n${USAGE}`);
   }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });
