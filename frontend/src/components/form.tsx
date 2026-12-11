@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { type ChangeEvent, type ReactNode, useState } from "react";
+
+import { bytesIn, type Guard } from "../lib/input";
 
 type FieldProps = {
   id: string;
@@ -7,6 +9,12 @@ type FieldProps = {
   onChange: (value: string) => void;
   hint?: ReactNode;
   problem?: string;
+  /** Say what the problem is now. Otherwise, once they have typed and moved on. */
+  tried?: boolean;
+  /** What can be typed. */
+  guard?: Guard;
+  /** The most bytes of text it holds. Shown when little room is left. */
+  limit?: number;
   optional?: boolean;
   rows?: number;
   /** Shown inside the box, after the value. */
@@ -15,11 +23,23 @@ type FieldProps = {
 };
 
 export function Field(props: FieldProps) {
-  const { id, label, value, onChange, hint, problem, optional, rows, unit, input } = props;
+  const { id, label, value, onChange, hint, tried = true, guard, limit, optional, rows, unit, input } = props;
+  const [left, setLeft] = useState(false);
+  const problem = tried || left ? props.problem : undefined;
+  const room = limit === undefined ? Infinity : limit - bytesIn(value);
   const shared = {
     id,
     value,
-    onChange: ({ target }: { target: { value: string } }) => onChange(target.value),
+    onChange: ({ target }: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const next = guard ? guard(target.value, value) : target.value;
+      if (next !== target.value) {
+        // React moves the cursor to the end when it corrects the box.
+        const caret = Math.max(0, (target.selectionStart ?? 0) - (target.value.length - next.length));
+        requestAnimationFrame(() => target.setSelectionRange(caret, caret));
+      }
+      onChange(next);
+    },
+    onBlur: () => value.trim() !== "" && setLeft(true),
     "aria-invalid": problem !== undefined,
     "aria-describedby": `${id}-hint`,
     ...input,
@@ -42,6 +62,9 @@ export function Field(props: FieldProps) {
       <p id={`${id}-hint`} className={problem ? "problem" : "quiet"}>
         {problem ?? hint}
       </p>
+      {limit !== undefined && room <= Math.max(12, limit / 10) && (
+        <p className="quiet">{room > 0 ? `Room for about ${room} more` : "That’s as long as it can be"}</p>
+      )}
     </div>
   );
 }

@@ -291,7 +291,11 @@ nobody else can change it. No validator reads it.
 
 ```
 { <event id, in hex>: {
-    description, host, place, link: [String],  -- each in pieces of 64 bytes or less
+    description, host, place, link,
+    city, country: [String],                   -- each in pieces of 64 bytes or less
+    online: 1,                                 -- held online
+    at: [Int, Int],                            -- latitude and longitude, times 100000
+    area: 1,                                   -- `at` is only the neighborhood
     cover: Int,                                -- picks the cover's color
     capacity: Int,                             -- seats the app offers
     unlisted: 1                                -- left out of the app's public list
@@ -306,6 +310,8 @@ must repeat its details, or they are lost.
   chain, the event and its seats stay public.
 - `capacity` is checked by the app only. Someone using other software, or two
   people registering at the same moment, can go past it.
+- The chain keeps every version for good, so a place can never be taken back.
+  The app warns about private addresses.
 - `host` proves nothing about who runs the event.
 
 ## Known limitations (v1)

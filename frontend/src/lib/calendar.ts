@@ -1,5 +1,6 @@
 import type { SeatLockEvent, EventDetails } from "seatlock-off-chain";
 
+import { placeOf } from "./where";
 import { href, link } from "./routes";
 
 const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, "");
@@ -24,6 +25,8 @@ function fold(line: string): string {
 /** An event for a calendar app, with a reminder the day before. */
 export function calendarFile(event: SeatLockEvent, details: EventDetails): string {
   const { record, eventId } = event;
+  const { location } = details;
+  const place = placeOf(details);
   const url = link(href.event(eventId));
   const lines = [
     "BEGIN:VCALENDAR",
@@ -35,7 +38,8 @@ export function calendarFile(event: SeatLockEvent, details: EventDetails): strin
     `DTSTART:${stamp(record.eventStart)}`,
     `DTEND:${stamp(record.eventEnd)}`,
     `SUMMARY:${escape(record.name)}`,
-    ...(details.place ? [`LOCATION:${escape(details.place)}`] : []),
+    ...(place ? [`LOCATION:${escape(place)}`] : []),
+    ...(location && !location.approximate ? [`GEO:${location.lat};${location.lon}`] : []),
     `DESCRIPTION:${escape(`Check in at the door to get your deposit back. Your ticket: ${url}`)}`,
     `URL:${url}`,
     "BEGIN:VALARM",

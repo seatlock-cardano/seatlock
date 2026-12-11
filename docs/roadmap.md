@@ -10,6 +10,7 @@ for.
 |---|---|
 | **Kinds of event** | Free with a deposit, or paid with a ticket price and a deposit |
 | **Visibility** | Public (listed), or unlisted (by link only) |
+| **Places** | In person with a map and directions, or online; search by city, country or distance, nearest first |
 | **Event page** | Description, host, place, web page, cover color, calendar file, share link |
 | **Guest limit** | Reservations stop in the app when it is reached, or when the event starts |
 | **Door** | Camera scanner on any phone or laptop, several devices, replaceable door key |

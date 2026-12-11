@@ -255,10 +255,18 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
 
     await expectRejected(bob.seatlock.updateDetails(event, { place: "Elsewhere" }));
     const { record } = event;
-    await send(await organizer.seatlock.updateDetails(event, { place: "Entebbe", capacity: 5 }));
+    const entebbe = {
+      place: "Entebbe",
+      city: "Entebbe",
+      country: "Uganda",
+      // Below zero, and roughly.
+      location: { lat: -0.06, lon: 32.46, approximate: true },
+      capacity: 5,
+    };
+    await send(await organizer.seatlock.updateDetails(event, entebbe));
     event = await getEvent();
     expect(event.record).toEqual(record);
-    expect(await detailsOf(event)).toEqual({ place: "Entebbe", capacity: 5 });
+    expect(await detailsOf(event)).toEqual(entebbe);
 
     await send(await organizer.seatlock.cancelEvent(event));
     event = await getEvent();

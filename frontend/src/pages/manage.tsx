@@ -10,14 +10,17 @@ import {
 import { type FormEvent, useState } from "react";
 
 import { Field, focusProblem } from "../components/form";
+import { LocationField } from "../components/location-field";
 import { Check, Copy, Qr, Share } from "../components/ui";
 import { useApp, useChain, useNow } from "../lib/app";
 import { download, fileName } from "../lib/calendar";
 import { type EventView, loadEvent } from "../lib/data";
 import { ada, duration, moment, plural, shorten, span } from "../lib/format";
+import { type Guard, text, webAddress, wholeNumber } from "../lib/input";
 import { phaseLabel, phaseOf } from "../lib/phase";
 import { href, link } from "../lib/routes";
 import { doorKeys } from "../lib/door";
+import { whereDetails, whereOf, whereProblem } from "../lib/where";
 import { EventState } from "./event";
 import { ConnectFirst } from "./hosting";
 
@@ -242,12 +245,13 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
   const [form, setForm] = useState({
     host: details.host ?? "",
     description: details.description ?? "",
-    place: details.place ?? "",
     link: details.link ?? "",
     capacity: details.capacity?.toString() ?? "",
     unlisted: details.unlisted ?? false,
   });
+  const [where, setWhere] = useState(() => whereOf(details));
   const [problems, setProblems] = useState<Partial<Record<keyof typeof form, string>>>({});
+  const [tried, setTried] = useState(false);
   const save = (submission: FormEvent) => {
     submission.preventDefault();
     let url = form.link.trim();
@@ -256,35 +260,42 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
       ...details,
       host: form.host.trim() || undefined,
       description: form.description.trim() || undefined,
-      place: form.place.trim() || undefined,
+      ...whereDetails(where),
       link: url || undefined,
       capacity: form.capacity.trim() ? Number(form.capacity) : undefined,
       unlisted: form.unlisted || undefined,
     };
     const found: typeof problems = {};
-    for (const field of Object.keys(DETAILS_LIMITS) as (keyof typeof DETAILS_LIMITS)[]) {
+    for (const field of ["host", "description", "link"] as const) {
       const [problem] = detailsProblems({ [field]: next[field] });
       if (problem) found[field] = problem;
     }
     if (detailsProblems({ capacity: next.capacity }).length > 0) {
-      found.capacity = "Enter a whole number, or leave it empty.";
+      found.capacity = "Enter 1 or more, or leave it empty.";
     }
     setProblems(found);
-    if (Object.keys(found).length > 0) return focusProblem();
+    setTried(true);
+    if (Object.keys(found).length > 0 || whereProblem(where)) return focusProblem();
     run(
       "Saving the details",
       (chain, { api }) => chain.seatlockFor(api).updateDetails(event, next),
       "Your guests now see the new details.",
     );
   };
-  const field = (id: "host" | "description" | "place" | "link" | "capacity", label: string, rows?: number) => (
+  const field = (
+    id: "host" | "description" | "link" | "capacity",
+    label: string,
+    guard: Guard,
+    more: Partial<Parameters<typeof Field>[0]> = {},
+  ) => (
     <Field
       id={`edit-${id}`}
       label={label}
-      rows={rows}
       value={form[id]}
       problem={problems[id]}
       onChange={(value) => setForm((f) => ({ ...f, [id]: value }))}
+      guard={guard}
+      {...more}
     />
   );
   return (
@@ -297,11 +308,18 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
         </button>
       ) : (
         <form onSubmit={save} noValidate>
-          {field("host", "Hosted by")}
-          {field("description", "What is it about?", 5)}
-          {field("place", "Where")}
-          {field("link", "Web page")}
-          {field("capacity", "Guest limit")}
+          {field("host", "Hosted by", text(DETAILS_LIMITS.host), { limit: DETAILS_LIMITS.host })}
+          {field("description", "What is it about?", text(DETAILS_LIMITS.description, { lines: true }), {
+            rows: 5,
+            limit: DETAILS_LIMITS.description,
+          })}
+          <LocationField value={where} onChange={setWhere} tried={tried} />
+          {field("link", "Web page", webAddress(DETAILS_LIMITS.link), {
+            input: { inputMode: "url", placeholder: "https://" },
+          })}
+          {field("capacity", "Guest limit", wholeNumber(), {
+            input: { inputMode: "numeric", placeholder: "No limit" },
+          })}
           <label className="checkbox">
             <input
               type="checkbox"

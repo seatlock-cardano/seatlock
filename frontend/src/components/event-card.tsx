@@ -1,9 +1,11 @@
 import type { EventDetails, EventRecord } from "seatlock-off-chain";
 
 import type { EventSummary } from "../lib/data";
+import { away } from "../lib/geo";
 import { ada, clock, plural, soon } from "../lib/format";
 import { phaseLabel, phaseOf } from "../lib/phase";
 import { href } from "../lib/routes";
+import { placeOf } from "../lib/where";
 import { Icon } from "./ui";
 
 /** How many colors `details.cover` can pick from. */
@@ -54,14 +56,18 @@ export function seatsLeft(details: EventDetails, taken: number): number | null {
 export function EventCard({
   summary: { event, details, taken },
   now,
+  km = null,
   to = href.event(event.eventId),
 }: {
   summary: EventSummary;
   now: number;
+  /** How far away it is. */
+  km?: number | null;
   to?: string;
 }) {
   const { record, eventId } = event;
   const phase = phaseOf(record, now);
+  const place = placeOf(details);
   const left = seatsLeft(details, taken);
   const isOver = phase === "closed" || phase === "cancelled";
   return (
@@ -75,11 +81,12 @@ export function EventCard({
           {soon(record.eventStart, now)}, {clock(record.eventStart)}
         </p>
         <h3>{record.name}</h3>
-        {details.place && (
+        {place && (
           <p className="meta">
-            <Icon name="pin" size={18} /> {details.place}
+            <Icon name={details.online ? "online" : "pin"} size={18} /> <span>{place}</span>
           </p>
         )}
+        {km !== null && <p className="quiet">{away(km)}</p>}
         <p className="card-foot">
           <span>
             <strong>{priceLabel(record)}</strong>

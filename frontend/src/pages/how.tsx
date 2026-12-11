@@ -23,6 +23,14 @@ const QUESTIONS: [string, string][] = [
     "SeatLock doesn’t check who organizers are. At a paid event, the organizer is paid only after it ends, but someone who never holds it could still keep the ticket money. Only book with people you trust.",
   ],
   [
+    "What can other people see?",
+    "Everything about an event is public on Cardano, for good: its name, date, prices, description, place and map pin, the organizer’s wallet address, and each guest’s wallet address, reservation and badge. Editing an event adds a new version, and the old one can still be read. Never put a private address or meeting link in it.",
+  ],
+  [
+    "What stays private?",
+    "Your drafts, your door keys and where you are stay in your browser. SeatLock has no database and no accounts, and it never sees your wallet’s recovery phrase. When you search for a place or open a map, OpenStreetMap receives that search and your internet address, as with any website.",
+  ],
+  [
     "What is the badge?",
     "A token in your wallet that proves you were there. It’s made when you check in, one per guest.",
   ],

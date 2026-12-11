@@ -10,12 +10,27 @@ import type { ChainProvider } from "./types.js";
 /** The metadata label: "SEATLOCK" on a phone's keypad. */
 export const DETAILS_LABEL = 73285625;
 
+/** A point on a map, to 5 decimal places: about a meter. */
+export type EventLocation = {
+  lat: number;
+  lon: number;
+  /** Only the neighborhood is given. */
+  approximate?: boolean;
+};
+
 export type EventDetails = {
   description?: string;
   /** Who is hosting, as they call themselves. Nothing proves it. */
   host?: string;
-  /** An address, or how to join online. */
+  /** The venue and its address, or how to join online. */
   place?: string;
+  /** Held online. */
+  online?: boolean;
+  /** For finding events by place. */
+  city?: string;
+  country?: string;
+  /** Where it is on a map. */
+  location?: EventLocation;
   /** A web page, starting with https:// or http://. */
   link?: string;
   /** Picks the cover's color. */
@@ -27,7 +42,7 @@ export type EventDetails = {
 };
 
 /** The longest each text can be, in bytes of UTF-8. */
-export const DETAILS_LIMITS = { description: 1500, host: 64, place: 200, link: 300 };
+export const DETAILS_LIMITS = { description: 1500, host: 64, place: 200, city: 64, country: 64, link: 300 };
 
 type TextField = keyof typeof DETAILS_LIMITS;
 const TEXT_FIELDS = Object.keys(DETAILS_LIMITS) as TextField[];
@@ -65,8 +80,18 @@ export function detailsProblems(details: EventDetails): string[] {
   if (capacity !== undefined && !(Number.isSafeInteger(capacity) && capacity > 0)) {
     problems.push("The guest limit must be a whole number above 0.");
   }
+  if (details.location && !isPoint(details.location)) {
+    problems.push("That is not a place on the map.");
+  }
   return problems;
 }
+
+function isPoint({ lat, lon }: { lat: number; lon: number }): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+}
+
+/** Metadata holds whole numbers only. */
+const POINT_SCALE = 100_000;
 
 /** Details as a transaction's metadata, or null if there are none. */
 export function detailsToMetadata(eventId: string, details: EventDetails): MetadataValue | null {
@@ -78,6 +103,12 @@ export function detailsToMetadata(eventId: string, details: EventDetails): Metad
   if (details.cover) value.cover = details.cover;
   if (details.capacity) value.capacity = details.capacity;
   if (details.unlisted) value.unlisted = 1;
+  if (details.online) value.online = 1;
+  if (details.location) {
+    const { lat, lon, approximate } = details.location;
+    value.at = [lat, lon].map((n) => Math.round(n * POINT_SCALE));
+    if (approximate) value.area = 1;
+  }
   return Object.keys(value).length > 0 ? { [eventId]: value } : null;
 }
 
@@ -121,6 +152,14 @@ export function detailsFromMetadata(eventId: string, metadata: unknown): EventDe
   if (cover !== undefined) details.cover = cover;
   if (capacity !== undefined) details.capacity = capacity;
   if (number("unlisted") === 1) details.unlisted = true;
+  if (number("online") === 1) details.online = true;
+  const { at } = value;
+  if (Array.isArray(at) && at.length === 2 && at.every((n) => n !== null && typeof n !== "object" && Number.isSafeInteger(Number(n)))) {
+    const [lat, lon] = at.map((n) => Number(n) / POINT_SCALE) as [number, number];
+    if (isPoint({ lat, lon })) {
+      details.location = number("area") === 1 ? { lat, lon, approximate: true } : { lat, lon };
+    }
+  }
   return details;
 }
 
