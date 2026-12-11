@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { newScannerKey, signApproval } from "./approval.js";
 import { hasBundledBlueprint } from "./blueprint.js";
-import { resolveNetwork, submit, waitForTx, waitUntil } from "./node.js";
+import { resolveNetwork, submit, waitForTx, waitUntil } from "./connection.js";
 import { type Deployment, isWellFormed, type NewEvent, SeatLock } from "./seatlock.js";
 import { launchSettings, ProtocolSettings } from "./settings.js";
 import type { Approval, EventRecord, Seat, SeatLockEvent } from "./types.js";
@@ -132,15 +132,7 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
         interval: SECOND,
       });
     }
-    network = await resolveNetwork(
-      {
-        network: "preview",
-        networkId: 0,
-        provider: { kind: "yaci", url: indexerUrl, adminUrl },
-        mnemonic: [],
-      },
-      provider,
-    );
+    network = await resolveNetwork({ kind: "yaci", url: indexerUrl, adminUrl }, provider);
     const admin = { provider, network, wallet: wallets[0]!, proposeTtlMs: 30 * SECOND };
     const launch = await launchSettings({ ...admin, applyDelay: 0 });
     await send(launch.built);

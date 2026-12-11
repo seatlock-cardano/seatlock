@@ -5,18 +5,20 @@ import { type BuiltTx, deserializeAddress } from "@meshsdk/core";
 import { newScannerKey, signApproval } from "./approval.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import {
+  type KnownProvider,
+  submit,
+  topupOnDevnet,
+  waitForTx,
+  waitUntil,
+} from "./connection.js";
+import {
   connect,
   connectTo,
   deploymentFile,
   loadDeployment,
   loadEnv,
-  type NodeProvider,
   saveDeployment,
   type SeatLockEnv,
-  submit,
-  topupOnDevnet,
-  waitForTx,
-  waitUntil,
 } from "./node.js";
 import { formatOutRef } from "./scripts.js";
 import { isWellFormed, MAX_BATCH, type SeatLock } from "./seatlock.js";
@@ -94,7 +96,7 @@ async function open() {
 /** Sign, submit, and wait until the chain and `address` show the result. */
 async function send(
   built: BuiltTx,
-  { provider, address }: { provider: NodeProvider; address: string },
+  { provider, address }: { provider: KnownProvider; address: string },
 ): Promise<void> {
   await built.sign();
   await submit(built);

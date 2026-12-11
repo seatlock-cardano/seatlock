@@ -30,7 +30,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: off-chain/package-lock.json
+          cache-dependency-path: |
+            off-chain/package-lock.json
+            frontend/package-lock.json
 
       - name: Check Aiken formatting
         working-directory: on-chain
@@ -58,4 +60,17 @@ jobs:
       # Devnet integration tests skip themselves when INDEXER_URL is blank.
       - name: Test off-chain
         working-directory: off-chain
+        run: npm test
+
+      # The frontend uses the off-chain component's built package.
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-fund --no-audit
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Test frontend
+        working-directory: frontend
         run: npm test
