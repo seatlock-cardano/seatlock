@@ -29,6 +29,11 @@ export function newScannerKey(): ScannerKey {
   };
 }
 
+/** The public key of a scanner's secret key. */
+export function scannerPublicKey(secretKey: string): string {
+  return bytesToHex(ed25519.getPublicKey(hexToBytes(secretKey)));
+}
+
 function fixed(hex: string, length: number, name: string): string {
   if (!new RegExp(`^[0-9a-f]{${length * 2}}$`).test(hex)) {
     throw new Error(`${name} must be ${length} bytes of lowercase hex`);

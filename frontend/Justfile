@@ -1,0 +1,24 @@
+# Frontend component (React + Vite): the SeatLock web app
+# Part of seatlock
+#
+# It uses the off-chain component's built package, which carries the blueprint
+# and the saved deployments. Run `just build` from the project root first, or
+# `just frontend`, which does everything.
+
+_install:
+    @[ -f ../off-chain/dist/index.js ] || just -f ../off-chain/Justfile build
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Build the app into dist/.
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Serve the app at http://localhost:5173.
+dev: _install
+    @npm run --silent dev
+
+clean:
+    @rm -rf node_modules dist

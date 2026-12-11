@@ -200,6 +200,12 @@ export class SeatLock {
 
   // ------------------------------------------------------------------- Reading
 
+  /** The connected wallet's address, which its seats and events belong to. */
+  async walletIdentity(): Promise<{ address: string; keyHash: string }> {
+    const { changeAddress, keyHash } = await this.payer();
+    return { address: changeAddress, keyHash };
+  }
+
   /** The chain's clock, in POSIX milliseconds. */
   now(): Promise<number> {
     return chainTime(this.provider);

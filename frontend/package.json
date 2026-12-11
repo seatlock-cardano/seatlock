@@ -1,0 +1,37 @@
+{
+  "name": "seatlock-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SeatLock web app",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@noble/hashes": "1.8.0",
+    "buffer": "6.0.3",
+    "events": "3.3.0",
+    "jsqr": "1.4.0",
+    "qrcode-generator": "2.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "seatlock-off-chain": "file:../off-chain",
+    "stream-browserify": "3.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

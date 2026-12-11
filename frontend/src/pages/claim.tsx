@@ -1,0 +1,74 @@
+import type { Approval, OutRef } from "seatlock-off-chain";
+import { useState } from "react";
+
+import { Check, Pending, Ticket } from "../components/ui";
+import { useApp, useChain } from "../lib/app";
+import { ada } from "../lib/format";
+import { href } from "../lib/routes";
+
+/** Where an approved attendee finishes checking in. */
+export function ClaimPage(props: { eventId: string; seat: OutRef; approval: Approval }) {
+  const { run, wallet, setChoosing } = useApp();
+  const [claimed, setClaimed] = useState(false);
+  const { eventId, approval } = props;
+  const { data, problem, reload } = useChain(
+    `claim:${eventId}:${props.seat.txHash}${props.seat.outputIndex}`,
+    async (chain) => {
+      const seatlock = chain.seatlockFor();
+      const event = await seatlock.getEvent(eventId);
+      const seats = event ? await seatlock.listSeats(event) : [];
+      const seat = seats.find(
+        ({ ref }) =>
+          ref.txHash === props.seat.txHash && ref.outputIndex === props.seat.outputIndex,
+      );
+      return { event, seat };
+    },
+  );
+  if (!data) {
+    return (
+      <main className="band">
+        <Pending problem={problem} reload={reload} />
+      </main>
+    );
+  }
+  const { event, seat } = data;
+  return (
+    <main className="narrow band">
+      <h1>{claimed || !seat ? "You’re checked in" : "Welcome! You’re approved"}</h1>
+      {event && seat && !claimed ? (
+        <Ticket>
+          <small>{event.record.name}</small>
+          <strong className="amount">{ada(event.record.deposit)}</strong>
+          <p>
+            Take your deposit back
+            {approval.mintBadge && ", with a badge that proves you came"}. Do it now: check-in
+            closes soon.
+          </p>
+          <button
+            type="button"
+            className="primary"
+            onClick={async () => {
+              if (wallet === null) return setChoosing(true);
+              const done = await run("Taking your deposit back", (chain, { api }) =>
+                chain.seatlockFor(api).claim(event, seat, approval),
+              );
+              if (done) setClaimed(true);
+            }}
+          >
+            {wallet ? "Get my deposit back" : "Connect wallet"}
+          </button>
+        </Ticket>
+      ) : (
+        <>
+          <p className="success">
+            <Check size={32} />
+            {claimed
+              ? "Your deposit is back in your wallet."
+              : "This seat has already been used, or refunded."}
+          </p>
+          <a href={href.event(eventId)}>See the event</a>
+        </>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,11 @@
+{
+  "settings": {
+    "seedUtxo": {
+      "txHash": "db50a2563f50775f77d70d4560d088193471b4d44ceac6c05c8c45d91ee7514f",
+      "outputIndex": 0
+    },
+    "authKeyHash": "8f9de93a44509b639f734360f0d5c1e7bb5d95336759d40cd5cc80f7",
+    "applyDelay": 0
+  },
+  "feeAddress": "addr_test1qz8em6f6g3gfkculwdpkpux4c8nmkhv4xdn4n4qv6hxgpau7u4frq6u8ur77hzmmm062pzgz4yeg079gfp5fd9ncywyswqc7p6"
+}
