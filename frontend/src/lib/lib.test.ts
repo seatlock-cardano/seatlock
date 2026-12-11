@@ -152,14 +152,14 @@ describe("calendar files", () => {
 
   it("are valid, whatever the event is called", () => {
     vi.stubGlobal("location", { origin: "https://seatlock.example", pathname: "/" });
-    const name = "Talks, food; and more\nEND:VEVENT";
+    const name = "Talks, food; and\\or more\nEND:VEVENT";
     const event = {
       eventId,
       record: { name, eventStart: Date.UTC(2026, 11, 14, 11), eventEnd: Date.UTC(2026, 11, 14, 14) },
     } as unknown as Parameters<typeof calendarFile>[0];
     const file = calendarFile(event, { place: "Hall ☕ ".repeat(30) });
     expect(file).toContain("DTSTART:20261214T110000Z\r\n");
-    expect(file).toContain("SUMMARY:Talks\\, food\\; and more\\nEND:VEVENT\r\n");
+    expect(file).toContain("SUMMARY:Talks\\, food\\; and\\\\or more\\nEND:VEVENT\r\n");
     expect(file.match(/^END:VEVENT\r$/gm)).toHaveLength(1);
     for (const line of file.split("\r\n")) {
       expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
@@ -219,6 +219,9 @@ describe("places", () => {
     expect(place).toBe("Kampala, Uganda");
     expect(location).toEqual({ ...blur(kampala), approximate: true });
     expect(location).not.toMatchObject(kampala);
+    // An area is never turned into an exact place it isn't.
+    const again = whereOf({ place: "Kampala", location });
+    expect(showArea(again, false).pin).toBeNull();
   });
 
   it("goes both ways between a form and an event", () => {

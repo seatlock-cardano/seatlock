@@ -1018,13 +1018,14 @@ dd {
   font-weight: 650;
   letter-spacing: -0.02em;
 }
-.panels {
-  columns: 2 420px;
-  column-gap: 24px;
+.panels,
+.panels > div {
+  display: grid;
+  gap: 24px;
+  align-items: start;
 }
-.panels > .panel {
-  break-inside: avoid;
-  margin-bottom: 24px;
+.panels {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
 }
 .panel > form {
   display: grid;

@@ -9,7 +9,7 @@ import {
 
 import { Cover, priceLabel, seatsLeft } from "../components/event-card";
 import { PinMap } from "../components/map";
-import { Empty, Icon, Pending, Qr, Share, Ticket } from "../components/ui";
+import { Copy, Empty, Icon, Pending, Qr, Share, Ticket } from "../components/ui";
 import { useApp, useChain, useNow } from "../lib/app";
 import { calendarFile, download, fileName } from "../lib/calendar";
 import { faucetUrl } from "../lib/chain";
@@ -359,9 +359,9 @@ export function MySeat({ event, details, seat, linked }: MySeatProps) {
         {canEnter && (
           <div className="buttons">
             {phase === "open" && <CalendarButton event={event} details={details} />}
-            <button type="button" className="text" onClick={() => navigator.clipboard.writeText(url)}>
+            <Copy className="text" text={url}>
               Copy ticket link
-            </button>
+            </Copy>
           </div>
         )}
       </Ticket>

@@ -14,13 +14,13 @@ import {
 import { type Chain, getChain } from "./chain";
 import { explain } from "./errors";
 import { storage } from "./storage";
-import { connectWallet, type Wallet } from "./wallet";
+import { connectWallet, type Wallet, walletChoices } from "./wallet";
 
 /** What a transaction is doing now. */
 export type TxState =
   | { step: "building" | "signing" | "confirming"; title: string; txHash?: string }
   | { step: "done"; title: string; txHash: string; done?: string }
-  | { step: "failed"; title: string; problem: string };
+  | { step: "failed"; title: string; problem: string; /** It was sent, so it may still go through. */ txHash?: string };
 
 export type App = {
   wallet: Wallet | null;
@@ -31,6 +31,8 @@ export type App = {
   setChoosing: (choosing: boolean) => void;
   tx: TxState | null;
   dismissTx: () => void;
+  /** Give up on a wallet that does not answer. Nothing is sent, even if it signs later. */
+  abandonTx: () => void;
   /**
    * Build, sign and submit a transaction, showing its progress. Resolves to
    * true once it is confirmed, or false if it failed.
@@ -60,6 +62,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [tx, setTx] = useState<TxState | null>(null);
   const [version, setVersion] = useState(0);
   const busy = useRef(false);
+  const attempt = useRef(0);
+
+  /** The wallet's account and balance now: both can change behind our back. */
+  const refresh = useCallback(async (connected: Wallet) => {
+    const chain = await getChain();
+    const identity = await chain.seatlockFor(connected.api).walletIdentity();
+    setWallet((w) =>
+      w?.api !== connected.api ||
+      (w.address === identity.address && w.lovelace === identity.lovelace)
+        ? w
+        : { ...w, ...identity },
+    );
+    return identity;
+  }, []);
+
+  // Coming back from the wallet or a faucet.
+  useEffect(() => {
+    if (wallet === null) return;
+    const onFocus = () => {
+      if (document.visibilityState === "visible" && !busy.current) refresh(wallet).catch(() => {});
+    };
+    addEventListener("focus", onFocus);
+    return () => removeEventListener("focus", onFocus);
+  }, [wallet, refresh]);
 
   const connect = useCallback(async (id: string) => {
     setConnecting(true);
@@ -81,7 +107,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const id = storage.get("wallet");
     if (!id) return;
-    const timer = setTimeout(() => connect(id).catch(() => {}), 300);
+    let timer: ReturnType<typeof setTimeout>;
+    const look = (wait: number) => {
+      timer = setTimeout(() => {
+        if (walletChoices().some((choice) => choice.id === id)) connect(id).catch(() => {});
+        else if (wait < 4000) look(wait * 2);
+      }, wait);
+    };
+    look(300);
     return () => clearTimeout(timer);
   }, [connect]);
 
@@ -93,34 +126,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       if (busy.current) return false;
       busy.current = true;
+      const turn = ++attempt.current;
+      let sent: string | undefined;
       try {
         setTx({ step: "building", title });
         const chain = await getChain();
+        const { keyHash } = await refresh(wallet);
+        if (keyHash !== wallet.keyHash) {
+          throw new Error("Your wallet switched to another account. Check this page, then try again.");
+        }
         const built = await build(chain, wallet);
         setTx({ step: "signing", title });
         await built.sign();
+        if (turn !== attempt.current) return false;
+        setTx({ step: "confirming", title });
         await built.submit();
         const { txHash } = built;
+        sent = txHash;
         setTx({ step: "confirming", title, txHash });
         await chain.waitForTx(txHash);
         setVersion((v) => v + 1);
         setTx(done === null ? null : { step: "done", title, txHash, done });
         // Show the new balance.
-        chain
-          .seatlockFor(wallet.api)
-          .walletIdentity()
-          .then(({ lovelace }) => setWallet((w) => (w?.id === wallet.id ? { ...w, lovelace } : w)))
-          .catch(() => {});
+        refresh(wallet).catch(() => {});
         return true;
       } catch (error) {
         console.error(error);
-        setTx({ step: "failed", title, problem: explain(error) });
+        if (turn !== attempt.current) return false;
+        setTx({ step: "failed", title, problem: explain(error), txHash: sent });
         return false;
       } finally {
-        busy.current = false;
+        if (turn === attempt.current) busy.current = false;
       }
     },
-    [wallet],
+    [wallet, refresh],
   );
 
   const app = useMemo<App>(
@@ -133,6 +172,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setChoosing,
       tx,
       dismissTx: () => setTx(null),
+      abandonTx: () => {
+        attempt.current++;
+        busy.current = false;
+        setTx(null);
+      },
       run,
       version,
     }),
@@ -176,9 +220,12 @@ export function useChain<T>(key: string, load: (chain: Chain) => Promise<T>): Lo
   const [tick, setTick] = useState(0);
   const latest = useRef(load);
   latest.current = load;
+  const loadingSince = useRef(0);
 
   useEffect(() => {
     let current = true;
+    const started = Date.now();
+    loadingSince.current = started;
     // Stay quiet about the checks every 20 seconds.
     const isShown = tick === 0 || !remembered.has(key);
     let counted = isShown;
@@ -191,15 +238,22 @@ export function useChain<T>(key: string, load: (chain: Chain) => Promise<T>): Lo
       .then((chain) => latest.current(chain))
       .then(
         (data) => {
+          if (!current) return;
+          // The network's servers can fall behind, and say for a moment that
+          // something seen before is not there. Don't take it off the page.
+          if (data === null && remembered.get(key)) return;
           remembered.set(key, data);
-          if (current) setState({ key, data });
+          setState({ key, data });
         },
         // Keep showing what was loaded before if a refresh fails.
         (problem) =>
           current &&
           setState((s) => (s.key === key && s.data !== undefined ? s : { key, problem })),
       )
-      .finally(settle);
+      .finally(() => {
+        settle();
+        if (loadingSince.current === started) loadingSince.current = 0;
+      });
     return () => {
       settle();
       current = false;
@@ -208,7 +262,9 @@ export function useChain<T>(key: string, load: (chain: Chain) => Promise<T>): Lo
 
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") setTick((t) => t + 1);
+      // A refresh drops the answer to the one before, so leave a slow one time.
+      const isLoading = loadingSince.current > Date.now() - 60_000;
+      if (document.visibilityState === "visible" && !isLoading) setTick((t) => t + 1);
     }, 20_000);
     return () => clearInterval(timer);
   }, []);

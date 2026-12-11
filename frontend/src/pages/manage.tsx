@@ -7,7 +7,7 @@ import {
   newScannerKey,
   seatPrice,
 } from "seatlock-off-chain";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { Field, focusProblem } from "../components/form";
 import { LocationField } from "../components/location-field";
@@ -20,7 +20,8 @@ import { type Guard, text, webAddress, wholeNumber } from "../lib/input";
 import { phaseLabel, phaseOf } from "../lib/phase";
 import { href, link } from "../lib/routes";
 import { doorKeys } from "../lib/door";
-import { whereDetails, whereOf, whereProblem } from "../lib/where";
+import { draftOf } from "../lib/storage";
+import { savedWhere, type Where, whereDetails, whereOf, whereProblem } from "../lib/where";
 import { EventState } from "./event";
 import { ConnectFirst } from "./hosting";
 
@@ -95,25 +96,38 @@ function Manage({ view, isNew }: { view: EventView; isNew: boolean }) {
         ))}
       </dl>
       <div className="panels">
-        {phase === "closed" && <Collect view={view} />}
-        {isPaid && phase !== "cancelled" && <TicketMoney view={view} />}
-        {phase === "checkin" && <Door view={view} />}
-        {isOn && <Invite view={view} />}
-        {phase === "open" && <Door view={view} />}
-        {isOn && <Guests view={view} />}
-        {phase === "open" && <EditDetails key={event.utxo.input.txHash} view={view} />}
-        {phase === "open" && <Cancel view={view} />}
-        {phase === "cancelled" && (
-          <section className="panel">
-            <h2>Cancelled</h2>
-            <p>
-              Guests can get their money back from the event’s page. You can also send it to them
-              there.
-            </p>
-            <a className="button" href={href.event(eventId)}>
-              Go to refunds
-            </a>
-          </section>
+        <div>
+          {phase === "closed" && <Collect view={view} />}
+          {isPaid && phase !== "cancelled" && <TicketMoney view={view} />}
+          {phase === "checkin" && <Door view={view} />}
+          {isOn && <Invite view={view} />}
+          {phase === "open" && <Door view={view} />}
+          {phase === "cancelled" && (
+            <section className="panel">
+              <h2>Cancelled</h2>
+              <p>
+                Guests can get their money back from the event’s page. You can also send it to them
+                there.
+              </p>
+              <a className="button" href={href.event(eventId)}>
+                Go to refunds
+              </a>
+            </section>
+          )}
+        </div>
+        {isOn && (
+          <div>
+            <Guests view={view} />
+            {phase === "open" && (
+              <>
+                <EditDetails
+                  key={`${event.utxo.input.txHash}${Object.keys(details).length}`}
+                  view={view}
+                />
+                <Cancel view={view} />
+              </>
+            )}
+          </div>
         )}
       </div>
     </main>
@@ -239,17 +253,37 @@ function Guests({ view: { event, valid } }: { view: EventView }) {
   );
 }
 
+type Draft = {
+  form: { host: string; description: string; link: string; capacity: string; unlisted: boolean };
+  where: Where;
+};
+
 function EditDetails({ view: { event, details } }: { view: EventView }) {
   const { run } = useApp();
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({
+  // What is being typed outlasts anything that takes this form off the page.
+  const draft = draftOf<Draft>(`edit:${event.eventId}`);
+  const [saved] = useState(draft.get);
+  const [open, setOpen] = useState(saved !== null);
+  const published: Draft["form"] = {
     host: details.host ?? "",
     description: details.description ?? "",
     link: details.link ?? "",
     capacity: details.capacity?.toString() ?? "",
     unlisted: details.unlisted ?? false,
-  });
-  const [where, setWhere] = useState(() => whereOf(details));
+  };
+  const [form, setForm] = useState(saved?.form ?? published);
+  const [where, setWhere] = useState(() => (saved ? savedWhere(saved.where) : whereOf(details)));
+  useEffect(() => {
+    if (open) draft.set({ form, where });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, form, where]);
+  const close = () => {
+    draft.remove();
+    setOpen(false);
+    // Next time, start from what is published.
+    setForm(published);
+    setWhere(whereOf(details));
+  };
   const [problems, setProblems] = useState<Partial<Record<keyof typeof form, string>>>({});
   const [tried, setTried] = useState(false);
   const save = (submission: FormEvent) => {
@@ -280,7 +314,7 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
       "Saving the details",
       (chain, { api }) => chain.seatlockFor(api).updateDetails(event, next),
       "Your guests now see the new details.",
-    );
+    ).then((done) => done && close());
   };
   const field = (
     id: "host" | "description" | "link" | "capacity",
@@ -332,8 +366,8 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
             <button type="submit" className="primary">
               Save
             </button>
-            <button type="button" onClick={() => setOpen(false)}>
-              Close
+            <button type="button" onClick={close}>
+              Discard changes
             </button>
           </div>
           <p className="quiet">Saving costs a small network fee.</p>

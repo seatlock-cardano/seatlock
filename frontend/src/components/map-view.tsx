@@ -121,7 +121,9 @@ export function PinMap({ point, area, near, onPick, label }: PinMapProps) {
 /** Every event that has a place, with those in the same place under one pin. */
 export function EventsMap({ summaries, now }: { summaries: EventSummary[]; now: number }) {
   const { element, map } = useMap({});
-  const key = summaries.map(({ event }) => event.eventId).join();
+  const key = summaries
+    .map(({ event, details: { location } }) => `${event.eventId}:${location?.lat}:${location?.lon}`)
+    .join();
   const fitted = useRef("");
   useEffect(() => {
     const made = map.current;

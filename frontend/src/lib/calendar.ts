@@ -4,7 +4,7 @@ import { placeOf } from "./where";
 import { href, link } from "./routes";
 
 const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, "");
-const escape = (text: string) => text.replace(/[\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
+const escape = (text: string) => text.replace(/[\\;,]/g, "\\$&").replace(/\r\n?|\n/g, "\\n");
 
 /** Lines of a calendar file hold 75 bytes at most; the rest is carried over. */
 function fold(line: string): string {
@@ -26,7 +26,8 @@ function fold(line: string): string {
 export function calendarFile(event: SeatLockEvent, details: EventDetails): string {
   const { record, eventId } = event;
   const { location } = details;
-  const place = placeOf(details);
+  const place =
+    details.online && details.place ? `Online: ${details.place}` : placeOf(details);
   const url = link(href.event(eventId));
   const lines = [
     "BEGIN:VCALENDAR",
