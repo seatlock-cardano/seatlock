@@ -1,11 +1,13 @@
-// Library entry point. Re-exports the framework-agnostic core so the package
-// can be imported from a backend or a frontend:
+// The library, for a backend or a browser:
 //
-//   import { GiftCardContract, ProtocolSettings } from "seatlock-off-chain";
+//   import { SeatLock } from "seatlock-off-chain";
 //
-// Node-only helpers (reading the blueprint from disk, building a wallet from
-// environment variables, persisting the Settings deployment) live behind the
-// "seatlock-off-chain/node" subpath so they never reach a browser
-// bundle.
-export * from "./contract.js";
+// Node-only helpers (environment variables, deployment files) are in
+// "seatlock-off-chain/node", so they never reach a browser bundle.
+export * from "./approval.js";
+export { hasBundledBlueprint } from "./blueprint.js";
+export { eventIdOf, formatOutRef, parseOutRef } from "./scripts.js";
+export * from "./seatlock.js";
 export * from "./settings.js";
+export * from "./terms.js";
+export * from "./types.js";

@@ -1,0 +1,63 @@
+import { addressToData, vestingScript } from "@contracts-library/meshjs";
+import { applyCborEncoding, applyParamsToScript, type PlutusScript, resolveScriptHash } from "@meshsdk/core";
+
+import { bundledValidators, LANGUAGE_VERSION } from "./blueprint.js";
+import { outRefToData } from "./data.js";
+import type { SettingsRef } from "./settings.js";
+import type { OutRef } from "./types.js";
+
+/** The asset name of every Event NFT: "event", in hex. */
+export const EVENT_TOKEN_NAME = "6576656e74";
+
+export type ScriptWithHash = { script: PlutusScript; hash: string };
+
+function withHash(code: string): ScriptWithHash {
+  return {
+    script: { code, version: LANGUAGE_VERSION },
+    hash: resolveScriptHash(code, LANGUAGE_VERSION),
+  };
+}
+
+/** Holds event records. */
+export function eventScript(): ScriptWithHash {
+  return withHash(applyCborEncoding(bundledValidators().event));
+}
+
+/** The policy of one event. Its hash is the event id. */
+export function eventNftScript(seed: OutRef): ScriptWithHash {
+  return withHash(
+    applyParamsToScript(bundledValidators().eventNft, [eventScript().hash, outRefToData(seed)]),
+  );
+}
+
+/**
+ * The id of the event created by spending `seed`. Deriving it proves that the
+ * event's NFT is one of a kind and that its terms were checked on chain.
+ */
+export function eventIdOf(seed: OutRef): string {
+  return eventNftScript(seed).hash;
+}
+
+/** Holds seats and revenue. Its hash is also the badge policy id. */
+export function vaultScript(settings: SettingsRef, feeAddress: string): ScriptWithHash {
+  const vesting = vestingScript();
+  return withHash(
+    applyParamsToScript(bundledValidators().vault, [
+      addressToData(feeAddress),
+      settings.policyId,
+      settings.tokenName,
+      resolveScriptHash(vesting.code, vesting.version),
+    ]),
+  );
+}
+
+/** An event's shareable code, `<transaction hash>#<output index>`. */
+export function formatOutRef(ref: OutRef): string {
+  return `${ref.txHash}#${ref.outputIndex}`;
+}
+
+export function parseOutRef(text: string): OutRef {
+  const match = /^([0-9a-f]{64})#(\d{1,5})$/.exec(text.trim());
+  if (!match) throw new Error(`"${text}" is not a <transaction hash>#<output index>`);
+  return { txHash: match[1]!, outputIndex: Number(match[2]) };
+}
