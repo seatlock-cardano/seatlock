@@ -19,7 +19,7 @@ export type KnownProvider = BlockfrostProvider | KoiosProvider | YaciProvider;
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
   | { kind: "blockfrost"; network: Network; urlOrKey: string }
-  | { kind: "koios"; network: Network; token: string }
+  | { kind: "koios"; network: Network; token?: string }
   /** A Koios server of your own, such as a proxy that holds the token. */
   | { kind: "koios"; network: Network; url: string };
 
@@ -37,7 +37,9 @@ export function createProvider(config: ProviderConfig): KnownProvider {
     case "koios": {
       if ("url" in config) return new KoiosProvider(config.url);
       const names = { preview: "preview", preprod: "preprod", mainnet: "api" } as const;
-      return new KoiosProvider(names[config.network], config.token);
+      // Without a token Mesh sends none, though its types ask for one. Its URL
+      // form is no use here: it sends "Bearer undefined", and Koios refuses that.
+      return new KoiosProvider(names[config.network], config.token as string);
     }
   }
 }

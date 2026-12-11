@@ -38,7 +38,7 @@ export type EnvResult =
  * shared `../.env` for the network and local endpoints, and the gitignored
  * `.env.local` for secrets. Nothing already set is overridden.
  *
- * Needs MNEMONIC, and one of the variables above to reach the chain.
+ * Needs MNEMONIC. With none of the variables above, it uses Koios without a key.
  * CARDANO_NETWORK is preview, preprod or mainnet (default preprod).
  */
 export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult {
@@ -67,9 +67,7 @@ export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult
   } else if (read("DEMETER_API_KEY")) {
     provider = { kind: "blockfrost", network, urlOrKey: demeterUrl(network, read("DEMETER_API_KEY")) };
   } else {
-    missing.push(
-      "BLOCKFROST_API_KEY, KOIOS_API_KEY or DEMETER_API_KEY (or start a local devnet)",
-    );
+    provider = { kind: "koios", network };
   }
 
   const mnemonic = read("MNEMONIC");

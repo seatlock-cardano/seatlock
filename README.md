@@ -23,9 +23,8 @@ SeatLock turns each registration into a **seat**: ADA locked in a Cardano script
 and released according to what happens at the event.
 
 > [!WARNING]
-> SeatLock is in development and has not been audited. It works on
-> a local devnet, and is not deployed to a public network yet. Do not use it with
-> real funds.
+> SeatLock is in development and has not been audited. It runs on
+> the preprod test network. Do not use it with real funds.
 
 ## How it works
 
@@ -74,7 +73,8 @@ To test against a local chain, run `just test-integration`. It runs whole events
 on a throwaway devnet, so it takes several minutes.
 
 To submit transactions, copy `off-chain/.env.example` to `off-chain/.env.local`
-and fill in a throwaway wallet and a Blockfrost, Koios or Demeter key. Then:
+and fill in a throwaway wallet. A Blockfrost, Koios or Demeter key is optional.
+Then:
 
 ```bash
 cd off-chain
@@ -117,7 +117,14 @@ The network is set by `CARDANO_NETWORK` in [`.env`](.env), currently `preprod`.
 
 ## Preprod deployment
 
-Nothing is deployed yet. Script addresses and policy ids will be listed here.
+| Script | Hash or address |
+|---|---|
+| Event script | [`addr_test1wr75e727ec6j82zz0nn2fr34yyg3kfkl2luxgv5vyelh3fc5kq8zf`](https://preprod.cardanoscan.io/address/addr_test1wr75e727ec6j82zz0nn2fr34yyg3kfkl2luxgv5vyelh3fc5kq8zf) |
+| Vault script | [`addr_test1wr6kppv29ylqmj25vh6nk63sj38pwaje2apmtjvg7ah3tkcxyuzf6`](https://preprod.cardanoscan.io/address/addr_test1wr6kppv29ylqmj25vh6nk63sj38pwaje2apmtjvg7ah3tkcxyuzf6) |
+| Badge policy | `f560858a293e0dc95465f53b6a30944e1776595743b5c988f76f15db` |
+
+Each event has its own `event_nft` policy. The Settings UTxO was created in
+[`2acb96d7…10ee`](https://preprod.cardanoscan.io/transaction/2acb96d7193ada07fd40cfe972a65892753dc642179c199c52d43b5ffe1410ee).
 
 ## Team
 
