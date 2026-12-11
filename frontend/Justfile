@@ -16,7 +16,11 @@ build: _install
 test: _install
     @npm run --silent test
 
-# Serve the app at http://localhost:5173.
+# Serve the built app at http://localhost:5173.
+serve: build
+    @npm run --silent preview -- --port 5173 --strictPort
+
+# Serve the app at http://localhost:5173, reloading as you edit it.
 dev: _install
     @npm run --silent dev
 

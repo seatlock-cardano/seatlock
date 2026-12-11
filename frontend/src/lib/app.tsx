@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { type Chain, getChain } from "./chain";
@@ -18,7 +19,7 @@ import { connectWallet, type Wallet } from "./wallet";
 /** What a transaction is doing now. */
 export type TxState =
   | { step: "building" | "signing" | "confirming"; title: string; txHash?: string }
-  | { step: "done"; title: string; txHash: string }
+  | { step: "done"; title: string; txHash: string; done?: string }
   | { step: "failed"; title: string; problem: string };
 
 export type App = {
@@ -34,7 +35,12 @@ export type App = {
    * Build, sign and submit a transaction, showing its progress. Resolves to
    * true once it is confirmed, or false if it failed.
    */
-  run: (title: string, build: (chain: Chain, wallet: Wallet) => Promise<BuiltTx>) => Promise<boolean>;
+  run: (
+    title: string,
+    build: (chain: Chain, wallet: Wallet) => Promise<BuiltTx>,
+    /** What to say when it is confirmed. Null closes the dialog instead. */
+    done?: string | null,
+  ) => Promise<boolean>;
   /** Goes up after every confirmed transaction. */
   version: number;
 };
@@ -80,7 +86,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [connect]);
 
   const run = useCallback<App["run"]>(
-    async (title, build) => {
+    async (title, build, done) => {
       if (wallet === null) {
         setChoosing(true);
         return false;
@@ -98,7 +104,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setTx({ step: "confirming", title, txHash });
         await chain.waitForTx(txHash);
         setVersion((v) => v + 1);
-        setTx({ step: "done", title, txHash });
+        setTx(done === null ? null : { step: "done", title, txHash, done });
+        // Show the new balance.
+        chain
+          .seatlockFor(wallet.api)
+          .walletIdentity()
+          .then(({ lovelace }) => setWallet((w) => (w?.id === wallet.id ? { ...w, lovelace } : w)))
+          .catch(() => {});
         return true;
       } catch (error) {
         console.error(error);
@@ -131,29 +143,65 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
 export type Loaded<T> = { data?: T; problem?: unknown; reload: () => void };
 
+/** What was last loaded, so a page seen before appears at once. */
+const remembered = new Map<string, unknown>();
+
+// How many pages are loading something worth showing, for the progress bar.
+let loading = 0;
+const loadingListeners = new Set<() => void>();
+function changeLoading(by: number) {
+  loading += by;
+  for (const listener of loadingListeners) listener();
+}
+export function useIsLoading(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      loadingListeners.add(listener);
+      return () => loadingListeners.delete(listener);
+    },
+    () => loading > 0,
+  );
+}
+
 /**
  * Load from the chain: again when `key` changes, when a transaction confirms,
  * and every 20 seconds while the page is visible.
  */
 export function useChain<T>(key: string, load: (chain: Chain) => Promise<T>): Loaded<T> {
   const { version } = useApp();
-  const [state, setState] = useState<{ key: string; data?: T; problem?: unknown }>({ key });
+  const [state, setState] = useState<{ key: string; data?: T; problem?: unknown }>(() => ({
+    key,
+    data: remembered.get(key) as T | undefined,
+  }));
   const [tick, setTick] = useState(0);
   const latest = useRef(load);
   latest.current = load;
 
   useEffect(() => {
     let current = true;
+    // Stay quiet about the checks every 20 seconds.
+    const isShown = tick === 0 || !remembered.has(key);
+    let counted = isShown;
+    if (counted) changeLoading(1);
+    const settle = () => {
+      if (counted) changeLoading(-1);
+      counted = false;
+    };
     getChain()
       .then((chain) => latest.current(chain))
       .then(
-        (data) => current && setState({ key, data }),
+        (data) => {
+          remembered.set(key, data);
+          if (current) setState({ key, data });
+        },
         // Keep showing what was loaded before if a refresh fails.
         (problem) =>
           current &&
           setState((s) => (s.key === key && s.data !== undefined ? s : { key, problem })),
-      );
+      )
+      .finally(settle);
     return () => {
+      settle();
       current = false;
     };
   }, [key, version, tick]);
@@ -165,8 +213,12 @@ export function useChain<T>(key: string, load: (chain: Chain) => Promise<T>): Lo
     return () => clearInterval(timer);
   }, []);
 
-  const reload = useCallback(() => setTick((t) => t + 1), []);
-  return state.key === key ? { ...state, reload } : { reload };
+  const reload = useCallback(() => {
+    setState((s) => ({ ...s, problem: undefined }));
+    setTick((t) => t + 1);
+  }, []);
+  if (state.key !== key) return { data: remembered.get(key) as T | undefined, reload };
+  return { ...state, reload };
 }
 
 /** The time, kept up to date every few seconds. */

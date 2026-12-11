@@ -225,8 +225,16 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
       eventStart: start,
       eventEnd: start + HOUR,
       claimDeadline: start + HOUR,
+      details: { description: "Bring a laptop. ".repeat(10).trim(), place: "Kampala", unlisted: true },
     });
     let event = await getEvent();
+    const detailsOf = async (e: SeatLockEvent) =>
+      (await alice.seatlock.readDetails([e])).get(e.eventId);
+    expect(await detailsOf(event)).toEqual({
+      description: "Bring a laptop. ".repeat(10).trim(),
+      place: "Kampala",
+      unlisted: true,
+    });
     const aliceSeat = await register(alice, event);
     const bobSeat = await register(bob, event);
     const wrongSeat = await register(alice, forge(event, { deposit: 3n * ADA }));
@@ -243,10 +251,19 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
     await send(await organizer.seatlock.updateScanner(event, newKey));
     event = await getEvent();
     expect(event.record.scannerKey).toBe(newKey);
+    expect((await detailsOf(event))?.place).toBe("Kampala"); // kept
+
+    await expectRejected(bob.seatlock.updateDetails(event, { place: "Elsewhere" }));
+    const { record } = event;
+    await send(await organizer.seatlock.updateDetails(event, { place: "Entebbe", capacity: 5 }));
+    event = await getEvent();
+    expect(event.record).toEqual(record);
+    expect(await detailsOf(event)).toEqual({ place: "Entebbe", capacity: 5 });
 
     await send(await organizer.seatlock.cancelEvent(event));
     event = await getEvent();
     expect(event.record.status).toBe("cancelled");
+    expect((await detailsOf(event))?.place).toBe("Entebbe");
     expect((await organizer.seatlock.listEvents()).map((e) => e.record.name).sort()).toEqual([
       "Cancelled meetup",
       "Free meetup",

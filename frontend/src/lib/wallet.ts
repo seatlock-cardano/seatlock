@@ -1,4 +1,4 @@
-import { MeshWallet, type TxWallet, waitForFunds } from "seatlock-off-chain";
+import type { MeshWallet, TxWallet } from "seatlock-off-chain";
 
 import { getChain, isDevnet, network, networkId } from "./chain";
 import { storage } from "./storage";
@@ -11,7 +11,15 @@ type Cip30 = {
 
 export type WalletChoice = { id: string; name: string; icon?: string };
 
-export type Wallet = { api: TxWallet; name: string; address: string; keyHash: string };
+export type Wallet = {
+  id: string;
+  api: TxWallet;
+  name: string;
+  icon?: string;
+  address: string;
+  keyHash: string;
+  lovelace: bigint;
+};
 
 const TEST_ID = "seatlock-test";
 const installed = (): Record<string, Cip30> =>
@@ -34,7 +42,8 @@ export function walletChoices(): WalletChoice[] {
 
 export async function connectWallet(id: string): Promise<Wallet> {
   const chain = await getChain();
-  const name = walletChoices().find((choice) => choice.id === id)?.name ?? id;
+  const choice = walletChoices().find((c) => c.id === id);
+  const name = choice?.name ?? id;
   let api: TxWallet;
   if (id === TEST_ID && isDevnet) {
     api = await testWallet();
@@ -47,7 +56,7 @@ export async function connectWallet(id: string): Promise<Wallet> {
     }
     api = enabled;
   }
-  return { api, name, ...(await chain.seatlockFor(api).walletIdentity()) };
+  return { id, api, name, icon: choice?.icon, ...(await chain.seatlockFor(api).walletIdentity()) };
 }
 
 /**
@@ -55,10 +64,10 @@ export async function connectWallet(id: string): Promise<Wallet> {
  * installing one. Its seed is kept in this browser and is worthless elsewhere.
  */
 async function testWallet(): Promise<MeshWallet> {
-  const { provider, topUp } = await getChain();
+  const { provider, topUp, sdk } = await getChain();
   const saved = storage.get("test-wallet");
-  const words = saved ? saved.split(" ") : (MeshWallet.brew() as string[]);
-  const wallet = new MeshWallet({
+  const words = saved ? saved.split(" ") : (sdk.MeshWallet.brew() as string[]);
+  const wallet = new sdk.MeshWallet({
     networkId: 0,
     fetcher: provider,
     submitter: provider,
@@ -70,7 +79,7 @@ async function testWallet(): Promise<MeshWallet> {
   if ((await provider.fetchAddressUTxOs(address)).length < 2) {
     await topUp(address, "10"); // for collateral
     await topUp(address, "1000");
-    await waitForFunds(provider, address, 2);
+    await sdk.waitForFunds(provider, address, 2);
   }
   return wallet;
 }

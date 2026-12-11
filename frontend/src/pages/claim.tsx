@@ -33,7 +33,7 @@ export function ClaimPage(props: { eventId: string; seat: OutRef; approval: Appr
   }
   const { event, seat } = data;
   return (
-    <main className="narrow band">
+    <main className="narrow band" tabIndex={-1}>
       <h1>{claimed || !seat ? "You’re checked in" : "Welcome! You’re approved"}</h1>
       {event && seat && !claimed ? (
         <Ticket>
@@ -51,6 +51,7 @@ export function ClaimPage(props: { eventId: string; seat: OutRef; approval: Appr
               if (wallet === null) return setChoosing(true);
               const done = await run("Taking your deposit back", (chain, { api }) =>
                 chain.seatlockFor(api).claim(event, seat, approval),
+                null,
               );
               if (done) setClaimed(true);
             }}
@@ -63,10 +64,12 @@ export function ClaimPage(props: { eventId: string; seat: OutRef; approval: Appr
           <p className="success">
             <Check size={32} />
             {claimed
-              ? "Your deposit is back in your wallet."
+              ? `${event ? ada(event.record.deposit) : "Your deposit"} is back in your wallet${approval.mintBadge ? ", with your badge" : ""}. Enjoy the event!`
               : "This seat has already been used, or refunded."}
           </p>
-          <a href={href.event(eventId)}>See the event</a>
+          <a className="button" href={href.tickets}>
+            My tickets
+          </a>
         </>
       )}
     </main>

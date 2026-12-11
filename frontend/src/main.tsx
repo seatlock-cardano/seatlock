@@ -1,6 +1,5 @@
 import "./shims/globals";
 import "@fontsource-variable/dm-sans";
-import "./styles.css";
 
 import { createRoot } from "react-dom/client";
 

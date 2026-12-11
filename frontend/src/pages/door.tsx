@@ -2,7 +2,6 @@ import {
   type Approval,
   isWellFormed,
   type OutRef,
-  scannerPublicKey,
   type Seat,
   type SeatLockEvent,
   signApproval,
@@ -12,10 +11,11 @@ import { useEffect, useState } from "react";
 import { Scanner } from "../components/scanner";
 import { Check, Pending, Qr } from "../components/ui";
 import { useApp, useChain, useNow } from "../lib/app";
-import { clock, moment, shorten } from "../lib/format";
+import { clock, moment, plural, shorten } from "../lib/format";
 import { phaseOf } from "../lib/phase";
 import { href, link, parseRoute } from "../lib/routes";
-import { doorKeys, storage } from "../lib/storage";
+import { doorKeys } from "../lib/door";
+import { storage } from "../lib/storage";
 
 const sameRef = (a: OutRef, b: OutRef) => a.txHash === b.txHash && a.outputIndex === b.outputIndex;
 const refKey = (ref: OutRef) => `${ref.txHash}.${ref.outputIndex}`;
@@ -79,13 +79,13 @@ function Door({ eventId, scanned }: { eventId: string; scanned?: OutRef }) {
   }
   const { event, seats } = data;
   const { record } = event;
-  const key = doorKeys.get(eventId);
+  const key = doorKeys.for(event);
   const valid = seats.filter((seat) => isWellFormed(seat, record) && seat.attendeeKeyHash);
   const phase = phaseOf(record, now);
 
-  if (key === null || safePublicKey(key) !== record.scannerKey) {
+  if (key === null) {
     return (
-      <main className="narrow band">
+      <main className="narrow band" tabIndex={-1}>
         <h1>{record.name}</h1>
         {scanned ? (
           <>
@@ -93,7 +93,7 @@ function Door({ eventId, scanned }: { eventId: string; scanned?: OutRef }) {
             <Qr text={link(href.ticket(eventId, scanned))} label="The ticket's QR code" />
           </>
         ) : (
-          <p>This device isn’t set up for the door. Open the secret door link from the organizer.</p>
+          <p>This device isn’t set up as a scanner. Open the staff link from the organizer on it.</p>
         )}
         <a href={href.event(eventId)}>See the event</a>
       </main>
@@ -114,9 +114,9 @@ function Door({ eventId, scanned }: { eventId: string; scanned?: OutRef }) {
   };
 
   return (
-    <main className="door band">
+    <main className="door band" tabIndex={-1}>
       <h1>{record.name}</h1>
-      <p className={`phase ${phase}`}>
+      <p className={`pill ${phase}`}>
         {phase === "open" && `Check-in opens ${moment(record.eventStart)}`}
         {phase === "checkin" && `Check-in open until ${clock(record.claimDeadline)}`}
         {phase === "closed" && "Check-in has closed"}
@@ -142,13 +142,14 @@ function Door({ eventId, scanned }: { eventId: string; scanned?: OutRef }) {
               {misread}
             </p>
           )}
-          <h2>
-            {valid.length} {valid.length === 1 ? "seat" : "seats"} not checked in
-          </h2>
+          {phase === "open" && (
+            <p>This device is ready. The scanner starts when check-in opens.</p>
+          )}
+          <h2>{plural(valid.length, "seat")} not checked in</h2>
           <ul className="seat-list">
             {valid.map((seat) => (
               <li key={refKey(seat.ref)}>
-                <button type="button" onClick={() => setRef(seat.ref)}>
+                <button type="button" disabled={phase !== "checkin"} onClick={() => setRef(seat.ref)}>
                   <code>{shorten(seat.attendee)}</code>
                   <span>Check in</span>
                 </button>
@@ -159,14 +160,6 @@ function Door({ eventId, scanned }: { eventId: string; scanned?: OutRef }) {
       )}
     </main>
   );
-}
-
-function safePublicKey(secretKey: string): string | null {
-  try {
-    return scannerPublicKey(secretKey);
-  } catch {
-    return null;
-  }
 }
 
 type CheckInProps = {
@@ -204,8 +197,11 @@ function CheckIn({ event, seat, secretKey, isOpen, onDone }: CheckInProps) {
     const url = link(href.claim(eventId, approved.seat.ref, approval));
     return (
       <div className="verdict good">
-        <h2>Let them in</h2>
-        <p>They scan this to get their deposit back{approval.mintBadge && " and their badge"}.</p>
+        <h2>They’re in</h2>
+        <p>
+          Ask them to scan this with their phone. It gives their deposit back
+          {approval.mintBadge && ", and their badge"}.
+        </p>
         <Qr text={url} label="Approval code for the attendee" />
         <div className="buttons">
           <button type="button" className="primary" onClick={onDone}>
@@ -221,7 +217,7 @@ function CheckIn({ event, seat, secretKey, isOpen, onDone }: CheckInProps) {
                 if (done) setClaimed(true);
               }}
             >
-              Do it for them (you pay the fee)
+              Send it for them (you pay the fee)
             </button>
           )}
         </div>
@@ -255,7 +251,7 @@ function CheckIn({ event, seat, secretKey, isOpen, onDone }: CheckInProps) {
   return (
     <div className="verdict">
       <h2>Valid ticket</h2>
-      <p>
+      <p className="quiet">
         <code>{shorten(seat.attendee)}</code>
       </p>
       <div className="buttons">
@@ -265,7 +261,7 @@ function CheckIn({ event, seat, secretKey, isOpen, onDone }: CheckInProps) {
           disabled={!isOpen || (hasBadge.data === undefined && hasBadge.problem === undefined)}
           onClick={approve}
         >
-          Approve
+          Let them in
         </button>
         <button type="button" onClick={onDone}>
           Back

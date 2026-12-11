@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  detailsFromMetadata,
+  detailsProblems,
+  detailsToMetadata,
+  type EventDetails,
+} from "./details.js";
+
+const eventId = "ab".repeat(28);
+/** As it comes back from an indexer. */
+const roundTrip = (details: EventDetails) =>
+  detailsFromMetadata(eventId, JSON.parse(JSON.stringify(detailsToMetadata(eventId, details))));
+
+describe("event details", () => {
+  it("survive the trip through metadata", () => {
+    const details: EventDetails = {
+      description: `Line one\n${"Kampala ☕ é 👋 ".repeat(40).trim()}`,
+      host: "Cardano Kampala",
+      place: "Plot 12, Kampala Road",
+      link: "https://example.com/event",
+      cover: 3,
+      capacity: 40,
+      unlisted: true,
+    };
+    expect(roundTrip(details)).toEqual(details);
+  });
+
+  it("never make a string over 64 bytes, nor cut a character", () => {
+    const text = "👋".repeat(100);
+    const metadata = detailsToMetadata(eventId, { description: text }) as Record<
+      string,
+      { description: string[] }
+    >;
+    const parts = metadata[eventId]!.description;
+    for (const part of parts) expect(new TextEncoder().encode(part).length).toBeLessThanOrEqual(64);
+    expect(parts.join("")).toBe(text);
+  });
+
+  it("need no metadata when there are none", () => {
+    expect(detailsToMetadata(eventId, {})).toBeNull();
+    expect(detailsToMetadata(eventId, { description: "  ", unlisted: false })).toBeNull();
+  });
+
+  it("ignore what does not fit", () => {
+    for (const junk of [undefined, null, 5, "x", [], {}, { [eventId]: null }, { [eventId]: [] }]) {
+      expect(detailsFromMetadata(eventId, junk)).toEqual({});
+    }
+    expect(
+      detailsFromMetadata(eventId, {
+        [eventId]: {
+          description: [1, 2],
+          host: "x".repeat(65),
+          place: "ok",
+          link: "javascript:alert(1)",
+          capacity: -1,
+          cover: "nope",
+          unlisted: 2,
+        },
+      }),
+    ).toEqual({ place: "ok" });
+    expect(detailsFromMetadata(eventId, { ["cd".repeat(28)]: { place: "elsewhere" } })).toEqual({});
+  });
+
+  it("drop characters that hide", () => {
+    const value = { [eventId]: { host: "a‮b\u0000c", description: "one\ntwo" } };
+    expect(detailsFromMetadata(eventId, value)).toEqual({ host: "abc", description: "one\ntwo" });
+  });
+
+  it("say what is wrong", () => {
+    expect(detailsProblems({ link: "example.com", capacity: 0.5, host: "x".repeat(65) })).toHaveLength(3);
+    expect(detailsProblems({ link: "https://example.com", capacity: 5 })).toEqual([]);
+  });
+});

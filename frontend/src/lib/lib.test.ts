@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { calendarFile, fileName } from "./calendar";
 import { explain } from "./errors";
-import { ada, duration, parseAda } from "./format";
+import { ada, duration, parseAda, plural, soon } from "./format";
 import { phaseOf } from "./phase";
 import { href, parseRoute } from "./routes";
 
@@ -15,6 +16,10 @@ describe("routes", () => {
     expect(parseRoute("")).toEqual({ page: "home" });
     expect(parseRoute(href.create)).toEqual({ page: "create" });
     expect(parseRoute(href.tickets)).toEqual({ page: "tickets" });
+    expect(parseRoute(href.hosting)).toEqual({ page: "hosting" });
+    expect(parseRoute(href.how)).toEqual({ page: "how" });
+    expect(parseRoute(href.manage(eventId))).toEqual({ page: "manage", eventId, isNew: false });
+    expect(parseRoute(href.created(eventId))).toEqual({ page: "manage", eventId, isNew: true });
     expect(parseRoute(href.event(eventId))).toEqual({ page: "event", eventId });
     expect(parseRoute(href.door(eventId))).toEqual({ page: "door", eventId });
     expect(parseRoute(href.ticket(eventId, seat))).toEqual({ page: "door", eventId, seat });
@@ -107,5 +112,47 @@ describe("scanned codes", () => {
   it("a full ticket link parses after its #", () => {
     const text = `https://example.com/app/${href.ticket(eventId, seat)}`;
     expect(parseRoute(text.slice(text.indexOf("#")))).toEqual({ page: "door", eventId, seat });
+  });
+});
+
+describe("dates and counts", () => {
+  it("says when, in words", () => {
+    const now = new Date(2026, 11, 11, 23, 30).getTime();
+    expect(soon(new Date(2026, 11, 11, 23, 59).getTime(), now)).toBe("Today");
+    expect(soon(new Date(2026, 11, 12, 0, 1).getTime(), now)).toBe("Tomorrow");
+    expect(soon(new Date(2026, 11, 13, 9).getTime(), now)).not.toMatch(/Today|Tomorrow/);
+  });
+
+  it("counts in good English", () => {
+    expect([plural(0, "seat"), plural(1, "seat"), plural(2, "seat")]).toEqual([
+      "0 seats",
+      "1 seat",
+      "2 seats",
+    ]);
+  });
+});
+
+describe("calendar files", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("are valid, whatever the event is called", () => {
+    vi.stubGlobal("location", { origin: "https://seatlock.example", pathname: "/" });
+    const name = "Talks, food; and more\nEND:VEVENT";
+    const event = {
+      eventId,
+      record: { name, eventStart: Date.UTC(2026, 11, 14, 11), eventEnd: Date.UTC(2026, 11, 14, 14) },
+    } as unknown as Parameters<typeof calendarFile>[0];
+    const file = calendarFile(event, { place: "Hall ☕ ".repeat(30) });
+    expect(file).toContain("DTSTART:20261214T110000Z\r\n");
+    expect(file).toContain("SUMMARY:Talks\\, food\\; and more\\nEND:VEVENT\r\n");
+    expect(file.match(/^END:VEVENT\r$/gm)).toHaveLength(1);
+    for (const line of file.split("\r\n")) {
+      expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    }
+  });
+
+  it("have a safe name", () => {
+    expect(fileName("Kampala: Meet-up #2!")).toBe("kampala-meet-up-2");
+    expect(fileName("☕")).toBe("event");
   });
 });

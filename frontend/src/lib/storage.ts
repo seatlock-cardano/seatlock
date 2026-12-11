@@ -25,9 +25,3 @@ export const storage = {
     }
   },
 };
-
-/** The door scanner's secret key for an event, on devices that have it. */
-export const doorKeys = {
-  get: (eventId: string) => storage.get(`door:${eventId}`),
-  set: (eventId: string, key: string) => storage.set(`door:${eventId}`, key),
-};

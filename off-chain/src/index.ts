@@ -9,6 +9,7 @@ export { type BuiltTx, MeshWallet, type TxWallet } from "@meshsdk/core";
 export * from "./approval.js";
 export { hasBundledBlueprint } from "./blueprint.js";
 export * from "./connection.js";
+export * from "./details.js";
 export { deployments } from "./deployments.generated.js";
 export { eventIdOf, formatOutRef, parseOutRef } from "./scripts.js";
 export * from "./seatlock.js";
