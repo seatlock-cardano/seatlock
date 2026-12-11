@@ -76,13 +76,13 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
   const now = () => organizer.seatlock.now();
 
   const create = async (input: Omit<NewEvent, "scannerKey">): Promise<() => Promise<SeatLockEvent>> => {
-    const { built, seed } = await organizer.seatlock.createEvent({
+    const { built, eventId } = await organizer.seatlock.createEvent({
       ...input,
       scannerKey: scanner.publicKey,
     });
     await send(built);
     return async () => {
-      const event = await organizer.seatlock.getEvent(seed);
+      const event = await organizer.seatlock.getEvent(eventId);
       expect(event, "the event should be on chain").not.toBeNull();
       return event!;
     };
@@ -163,6 +163,7 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
     const start = (await now()) + 60 * SECOND;
     const event = await (
       await create({
+        name: "Free meetup",
         deposit: 10n * ADA,
         eventStart: start,
         eventEnd: start + 10 * SECOND,
@@ -227,6 +228,7 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
   it("refunds a cancelled event, and seats with the wrong amount", async () => {
     const start = (await now()) + HOUR;
     const getEvent = await create({
+      name: "Cancelled meetup",
       deposit: 10n * ADA,
       eventStart: start,
       eventEnd: start + HOUR,
@@ -253,6 +255,10 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
     await send(await organizer.seatlock.cancelEvent(event));
     event = await getEvent();
     expect(event.record.status).toBe("cancelled");
+    expect((await organizer.seatlock.listEvents()).map((e) => e.record.name).sort()).toEqual([
+      "Cancelled meetup",
+      "Free meetup",
+    ]);
     await expect(alice.seatlock.register(event)).rejects.toThrow(/cancelled/);
 
     const before = await balance(alice.address);
@@ -265,6 +271,7 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
     const start = (await now()) + 60 * SECOND;
     const event = await (
       await create({
+        name: "Paid meetup ☕",
         deposit: 5n * ADA,
         ticketPrice: 20n * ADA,
         eventStart: start,
@@ -274,6 +281,7 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
         vestingDuration: 90 * SECOND,
       })
     )();
+    expect(event.record.name).toBe("Paid meetup ☕");
     const aliceSeat = await register(alice, event);
     const guestSeat = await register(alice, event);
     const bobSeat = await register(bob, event);

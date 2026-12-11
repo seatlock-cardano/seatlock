@@ -31,8 +31,9 @@ export function eventNftScript(seed: OutRef): ScriptWithHash {
 }
 
 /**
- * The id of the event created by spending `seed`. Deriving it proves that the
- * event's NFT is one of a kind and that its terms were checked on chain.
+ * The id of the event created by spending `seed`. An event whose record's seed
+ * gives its own id is genuine: its NFT is one of a kind, and its terms were
+ * checked on chain.
  */
 export function eventIdOf(seed: OutRef): string {
   return eventNftScript(seed).hash;
@@ -51,7 +52,7 @@ export function vaultScript(settings: SettingsRef, feeAddress: string): ScriptWi
   );
 }
 
-/** An event's shareable code, `<transaction hash>#<output index>`. */
+/** An output reference as text, `<transaction hash>#<output index>`. */
 export function formatOutRef(ref: OutRef): string {
   return `${ref.txHash}#${ref.outputIndex}`;
 }

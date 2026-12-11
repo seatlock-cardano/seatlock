@@ -77,6 +77,8 @@ pub fn attendee() -> Address {
 
 pub fn free_event() -> EventDatum {
   EventDatum {
+    seed: ref(0),
+    name: "Cardano Meetup",
     organizer: organizer_key,
     beneficiary: VerificationKey(beneficiary_key),
     scanner_key,

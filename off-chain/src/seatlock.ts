@@ -139,6 +139,18 @@ export function isWellFormed(seat: Seat, terms: EventTerms): boolean {
   );
 }
 
+/**
+ * The event a UTxO holds, or null. Anyone can send a forged record to the event
+ * script, with a token of their own in place of the NFT. A genuine one holds the
+ * NFT that its seed gives.
+ */
+function readEvent(utxo: UTxO): SeatLockEvent | null {
+  const record = tryDecode(utxo.output.plutusData, decodeEvent);
+  if (record === null) return null;
+  const eventId = eventIdOf(record.seed);
+  return amountOf(utxo, eventId + EVENT_TOKEN_NAME) === 1n ? { eventId, record, utxo } : null;
+}
+
 function checkBatch(items: readonly unknown[], name: string): void {
   if (items.length === 0) throw new Error(`There is no ${name} to process.`);
   if (items.length > MAX_BATCH) {
@@ -193,17 +205,18 @@ export class SeatLock {
     return chainTime(this.provider);
   }
 
-  /**
-   * Find an event by the seed that created it, or null. The event id is derived
-   * from the seed, so a forged event cannot be returned.
-   */
-  async getEvent(seed: OutRef): Promise<SeatLockEvent | null> {
-    const eventId = eventIdOf(seed);
+  /** Find an event by its id, or null. Never returns a forged event. */
+  async getEvent(eventId: string): Promise<SeatLockEvent | null> {
+    if (!/^[0-9a-f]{56}$/.test(eventId)) return null;
     const unit = eventId + EVENT_TOKEN_NAME;
     const utxos = await this.provider.fetchAddressUTxOs(this.eventAddress, unit);
-    const utxo = utxos.find((u) => amountOf(u, unit) === 1n);
-    const record = tryDecode(utxo?.output.plutusData, decodeEvent);
-    return utxo && record ? { eventId, seed, record, utxo } : null;
+    return utxos.map(readEvent).find((event) => event?.eventId === eventId) ?? null;
+  }
+
+  /** Every event, whatever its status. Never returns a forged event. */
+  async listEvents(): Promise<SeatLockEvent[]> {
+    const utxos = await this.provider.fetchAddressUTxOs(this.eventAddress);
+    return utxos.flatMap((utxo) => readEvent(utxo) ?? []);
   }
 
   /**
@@ -257,21 +270,22 @@ export class SeatLock {
   // ----------------------------------------------------------------- Organizer
 
   /** Create an event. The wallet becomes its organizer. */
-  async createEvent(input: NewEvent): Promise<{ built: BuiltTx; seed: OutRef; eventId: string }> {
+  async createEvent(input: NewEvent): Promise<{ built: BuiltTx; eventId: string }> {
     const { wallet, keyHash, utxos } = await this.payer();
+    const first = utxos[0];
+    if (first === undefined) throw new Error("The wallet is empty.");
+    const seed: OutRef = { txHash: first.txHash, outputIndex: first.outputIndex };
     const record: EventRecord = {
       beneficiary: { kind: "key", hash: keyHash },
       ...DEFAULT_TERMS,
       ...input,
+      seed,
       organizer: keyHash,
       status: "active",
     };
     const problems = termsProblems(record);
     if (problems.length > 0) throw new Error(problems.join(" "));
 
-    const first = utxos[0];
-    if (first === undefined) throw new Error("The wallet is empty.");
-    const seed: OutRef = { txHash: first.txHash, outputIndex: first.outputIndex };
     const nft = eventNftScript(seed);
     const built = await this.builder.build(
       [
@@ -289,7 +303,7 @@ export class SeatLock {
       ],
       { payer: wallet },
     );
-    return { built, seed, eventId: nft.hash };
+    return { built, eventId: nft.hash };
   }
 
   /** Replace the key that signs check-ins, for example if a scanner is lost. */

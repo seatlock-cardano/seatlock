@@ -85,6 +85,8 @@ Datum:
 
 ```
 EventDatum {
+  seed: OutputReference,           -- the output spent to create the event
+  name: ByteArray,                 -- shown to attendees, UTF-8
   organizer: VerificationKeyHash,
   beneficiary: Credential,         -- key or script that receives the vested payout
   scanner_key: ByteArray,          -- 32-byte ed25519 public key
@@ -103,6 +105,7 @@ EventDatum {
 
 An `EventDatum` is **well-formed** if:
 
+- `name` is 1 to 64 bytes
 - `organizer` and `beneficiary` hashes are 28 bytes, and `scanner_key` is 32
   bytes
 - `deposit` is at least 2 ADA
@@ -111,7 +114,8 @@ An `EventDatum` is **well-formed** if:
 - `forfeit_fee_bps` and `revenue_fee_bps` are from 0 to 10000
 - `settle_delay` is not negative and `vesting_duration` is positive
 
-`event_nft` checks this when the event is created, and that the record's output
+`event_nft` checks this when the event is created, that the record's `seed` is
+its own `seed` parameter, and that the record's output
 holds only ADA and the Event NFT, with no reference script.
 
 Redeemers:
@@ -272,10 +276,11 @@ The validators cannot check these, so anything that registers attendees must:
 
 - **The event is genuine.** The vault recognizes an event only by its NFT's
   policy id, and anyone can make a token under a policy of their own, then change
-  the "event" as they please. A genuine event id is the hash of `event_nft` with
-  the event's `seed`. So an event is shared by its seed, its **event code**
-  (`<transaction hash>#<output index>`), and the app derives the id from it.
+  the "event" as they please. In a genuine event, the hash of `event_nft` with
+  the record's `seed` is the event id.
 - **The seat is well-formed.** Do not count one that is not.
+- **The name is only a label.** Two events can have the same name, and nothing
+  proves who runs one.
 
 ## Known limitations (v1)
 

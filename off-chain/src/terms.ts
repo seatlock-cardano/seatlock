@@ -16,6 +16,16 @@ export const MIN_LOVELACE = 2_000_000n;
 
 const isHex = (value: string, bytes: number) =>
   new RegExp(`^[0-9a-f]{${bytes * 2}}$`).test(value);
+/** The longest name, in bytes of UTF-8. */
+export const MAX_NAME_BYTES = 64;
+
+/** Text an attendee can read: not blank, padded, or hiding control characters. */
+function isName(name: string): boolean {
+  const { length } = new TextEncoder().encode(name);
+  const isHidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
+  return length > 0 && length <= MAX_NAME_BYTES && name.trim() === name && !isHidden.test(name);
+}
+
 const isBps = (value: number) => Number.isInteger(value) && value >= 0 && value <= 10_000;
 
 /**
@@ -25,6 +35,10 @@ const isBps = (value: number) => Number.isInteger(value) && value >= 0 && value 
 export function termsProblems(terms: EventTerms): string[] {
   const times = [terms.eventStart, terms.eventEnd, terms.claimDeadline];
   const checks: [boolean, string][] = [
+    [
+      isName(terms.name),
+      `The name must be 1 to ${MAX_NAME_BYTES} bytes of plain text, with no spaces around it.`,
+    ],
     [isHex(terms.organizer, 28), "The organizer must be a 28-byte key hash."],
     [isHex(terms.beneficiary.hash, 28), "The beneficiary must be a 28-byte hash."],
     [isHex(terms.scannerKey, 32), "The scanner key must be a 32-byte public key."],

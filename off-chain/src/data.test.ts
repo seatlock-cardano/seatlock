@@ -19,6 +19,8 @@ const REF = { txHash: "cc".repeat(32), outputIndex: 3 };
 const cbor = (data: Data) => serializeData(data, "Mesh");
 
 const RECORD: EventRecord = {
+  seed: REF,
+  name: "Fête du café ☕",
   organizer: "01".repeat(28),
   beneficiary: { kind: "script", hash: "02".repeat(28) },
   scannerKey: "03".repeat(32),
@@ -113,6 +115,8 @@ describe.runIf(bundledBlueprint !== null)("data matches the blueprint", () => {
     expect(shape("EventDatum")).toEqual([
       [
         "EventDatum",
+        "seed",
+        "name",
         "organizer",
         "beneficiary",
         "scanner_key",

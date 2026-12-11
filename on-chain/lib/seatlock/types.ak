@@ -21,6 +21,11 @@ pub type EventStatus {
 
 /// The public record of an event, held at the `event` script.
 pub type EventDatum {
+  /// The output spent to create the event. Deriving the event id from it proves
+  /// the event is genuine.
+  seed: OutputReference,
+  /// Shown to attendees. UTF-8.
+  name: ByteArray,
   organizer: VerificationKeyHash,
   /// Receives the vested payout.
   beneficiary: Credential,

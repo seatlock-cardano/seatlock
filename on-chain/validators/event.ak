@@ -170,6 +170,22 @@ test fail_cancel_changes_terms() fail {
   )
 }
 
+test fail_cancel_renames() fail {
+  cancel_to(
+    record_output(
+      EventDatum { ..with_status(free_event(), Cancelled), name: "Renamed" },
+    ),
+  )
+}
+
+test fail_cancel_changes_seed() fail {
+  cancel_to(
+    record_output(
+      EventDatum { ..with_status(free_event(), Cancelled), seed: ref(9) },
+    ),
+  )
+}
+
 test fail_cancel_twice() fail {
   let cancelled = with_status(free_event(), Cancelled)
   run(cancelled, Cancel, update_tx(cancelled, cancelled))

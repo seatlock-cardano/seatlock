@@ -20,6 +20,8 @@ export type EventStatus = "active" | "cancelled";
  * hashes and keys are hex. See `EventDatum` in spec/seatlock.md.
  */
 export type EventTerms = {
+  /** Shown to attendees. Not unique, and proves nothing about who runs it. */
+  name: string;
   /** Key hash of the organizer. */
   organizer: string;
   /** Receives the vested payout. */
@@ -45,14 +47,16 @@ export type EventTerms = {
   vestingDuration: number;
 };
 
-export type EventRecord = EventTerms & { status: EventStatus };
+export type EventRecord = EventTerms & {
+  /** The output spent to create the event. Proves the event id is genuine. */
+  seed: OutRef;
+  status: EventStatus;
+};
 
 /** An event found on chain. */
 export type SeatLockEvent = {
-  /** Policy id of the Event NFT. */
+  /** Policy id of the Event NFT. Share this to invite attendees. */
   eventId: string;
-  /** The UTxO that created the event. Share this: it proves the id is genuine. */
-  seed: OutRef;
   record: EventRecord;
   utxo: UTxO;
 };

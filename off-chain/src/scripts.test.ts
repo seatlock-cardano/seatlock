@@ -41,6 +41,7 @@ it("rounds fees down, as the validators do", () => {
 
 describe("an event's terms", () => {
   const good: EventTerms = {
+    name: "Cardano Meetup",
     organizer: "01".repeat(28),
     beneficiary: { kind: "key", hash: "01".repeat(28) },
     scannerKey: "03".repeat(32),
@@ -60,6 +61,11 @@ describe("an event's terms", () => {
   });
 
   it.each<[string, Partial<EventTerms>]>([
+    ["name", { name: "" }],
+    ["name", { name: " Meetup" }],
+    ["name", { name: "Meet\u202eup" }],
+    ["name", { name: "x".repeat(65) }],
+    ["name", { name: "☕".repeat(22) }], // 66 bytes
     ["deposit", { deposit: 1_999_999n }],
     ["ticket price", { ticketPrice: 1n }],
     ["scanner key", { scannerKey: "" }],

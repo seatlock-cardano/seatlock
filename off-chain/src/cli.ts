@@ -18,7 +18,7 @@ import {
   waitForTx,
   waitUntil,
 } from "./node.js";
-import { formatOutRef, parseOutRef } from "./scripts.js";
+import { formatOutRef } from "./scripts.js";
 import { isWellFormed, MAX_BATCH, type SeatLock } from "./seatlock.js";
 import { launchSettings } from "./settings.js";
 import type { Seat, SeatLockEvent } from "./types.js";
@@ -31,9 +31,10 @@ const USAGE = `SeatLock commands:
 
 Organizer:
   scanner-key                             Make a key pair for the door scanners
-  create --deposit <ada> --start <time> --end <time> --deadline <time>
+  create --name <name> --deposit <ada> --start <time> --end <time> --deadline <time>
          --scanner <public key> [--price <ada>]
-                                          Create an event; prints its event code
+                                          Create an event; prints its id
+  events                                  List every event
   event <event>                           Show an event and its seats
   set-scanner <event> <public key>        Replace the scanner key
   cancel <event>                          Cancel an event before it starts
@@ -51,7 +52,8 @@ Attendee:
 Door scanner:
   approve <event> <seat> [--no-badge]     Sign a check-in (needs SCANNER_KEY)
 
-<event>, <seat> and <payout> look like <transaction hash>#<output index>.
+<event> is an event id. <seat> and <payout> look like
+<transaction hash>#<output index>.
 <time> is ISO 8601, for example 2026-12-13T14:00:00Z.`;
 
 const ada = (lovelace: bigint) => `${Number(lovelace) / 1e6} ADA`;
@@ -100,9 +102,9 @@ async function send(
   await waitForTx(provider, built.txHash, address);
 }
 
-async function getEvent(seatlock: SeatLock, code: string): Promise<SeatLockEvent> {
-  const event = await seatlock.getEvent(parseOutRef(code));
-  if (event === null) throw new Error(`No event found for ${code}.`);
+async function getEvent(seatlock: SeatLock, eventId: string): Promise<SeatLockEvent> {
+  const event = await seatlock.getEvent(eventId);
+  if (event === null) throw new Error(`No event found with the id "${eventId}".`);
   return event;
 }
 
@@ -183,13 +185,14 @@ async function setPaused(paused: boolean): Promise<void> {
   console.log(paused ? "Paused." : "Running.");
 }
 
-async function showEvent(code: string): Promise<void> {
+async function showEvent(eventId: string): Promise<void> {
   const { seatlock } = await open();
-  const event = await getEvent(seatlock, code);
+  const event = await getEvent(seatlock, eventId);
   const { record } = event;
   const seats = await seatlock.listSeats(event);
   const revenue = await seatlock.listRevenue(event);
   console.log(`Event id      ${event.eventId}`);
+  console.log(`Name          ${record.name}`);
   console.log(`Status        ${record.status}`);
   console.log(`Deposit       ${ada(record.deposit)}`);
   console.log(`Ticket price  ${ada(record.ticketPrice)}`);
@@ -219,6 +222,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: {
       "fee-address": { type: "string" },
+      name: { type: "string" },
       deposit: { type: "string" },
       price: { type: "string", default: "0" },
       start: { type: "string" },
@@ -249,6 +253,15 @@ async function main(): Promise<void> {
       return setPaused(true);
     case "unpause":
       return setPaused(false);
+    case "events": {
+      const { seatlock } = await open();
+      const events = await seatlock.listEvents();
+      if (events.length === 0) console.log("No events yet.");
+      for (const { eventId, record } of events) {
+        console.log(`${eventId}  ${time(record.eventStart)}  ${record.status}  ${record.name}`);
+      }
+      return;
+    }
     case "event":
       return showEvent(arg(0));
     case "scanner-key": {
@@ -259,6 +272,7 @@ async function main(): Promise<void> {
     }
     case "create": {
       const terms = {
+        name: values.name ?? "",
         deposit: parseAda(values.deposit, "deposit"),
         ticketPrice: parseAda(values.price, "price"),
         eventStart: parseTime(values.start, "start"),
@@ -267,9 +281,9 @@ async function main(): Promise<void> {
         scannerKey: values.scanner ?? "",
       };
       const session = await open();
-      const { built, seed } = await session.seatlock.createEvent(terms);
+      const { built, eventId } = await session.seatlock.createEvent(terms);
       await send(built, session);
-      console.log(`Event created. Its event code:\n\n  ${formatOutRef(seed)}`);
+      console.log(`Event created. Its id, to share with attendees:\n\n  ${eventId}`);
       return;
     }
     case "register": {
@@ -318,7 +332,7 @@ async function main(): Promise<void> {
       const session = await open();
       const event = await getEvent(session.seatlock, arg(0));
       await send(await session.seatlock.cancelEvent(event), session);
-      console.log(`Cancelled. Refund the seats with: refund ${formatOutRef(event.seed)}`);
+      console.log(`Cancelled. Refund the seats with: refund ${event.eventId}`);
       return;
     }
     case "sweep": {

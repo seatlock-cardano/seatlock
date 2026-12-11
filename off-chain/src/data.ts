@@ -15,6 +15,8 @@ import {
   serializeAddressObj,
 } from "@meshsdk/core";
 
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils";
+
 import type { Approval, EventRecord, OutRef } from "./types.js";
 
 // Plutus data, mirroring on-chain/lib/seatlock/types.ak. The order of
@@ -31,6 +33,8 @@ export function outRefToData(ref: OutRef): Data {
 
 export function eventToData(record: EventRecord): Data {
   return mConStr0([
+    outRefToData(record.seed),
+    bytesToHex(new TextEncoder().encode(record.name)),
     record.organizer,
     credentialToData(record.beneficiary),
     record.scannerKey,
@@ -126,22 +130,25 @@ function outRefOf(value: PlutusJson | undefined): OutRef {
 }
 
 export function decodeEvent(cbor: string): EventRecord {
-  const f = fieldsOf(deserializeDatum<PlutusJson>(cbor), 0, 13);
-  const status = constrIndex(f[12]);
+  const f = fieldsOf(deserializeDatum<PlutusJson>(cbor), 0, 15);
+  const status = constrIndex(f[14]);
   if (status !== 0 && status !== 1) throw new Error("Unknown event status");
   return {
-    organizer: bytesOf(f[0], 28),
-    beneficiary: credentialOf(f[1]),
-    scannerKey: bytesOf(f[2], 32),
-    deposit: bigintOf(f[3]),
-    ticketPrice: bigintOf(f[4]),
-    eventStart: numberOf(f[5]),
-    eventEnd: numberOf(f[6]),
-    claimDeadline: numberOf(f[7]),
-    forfeitFeeBps: numberOf(f[8]),
-    revenueFeeBps: numberOf(f[9]),
-    settleDelay: numberOf(f[10]),
-    vestingDuration: numberOf(f[11]),
+    seed: outRefOf(f[0]),
+    // Not strict: an odd name must not make an event unreadable.
+    name: new TextDecoder("utf-8", { ignoreBOM: true }).decode(hexToBytes(bytesOf(f[1]))),
+    organizer: bytesOf(f[2], 28),
+    beneficiary: credentialOf(f[3]),
+    scannerKey: bytesOf(f[4], 32),
+    deposit: bigintOf(f[5]),
+    ticketPrice: bigintOf(f[6]),
+    eventStart: numberOf(f[7]),
+    eventEnd: numberOf(f[8]),
+    claimDeadline: numberOf(f[9]),
+    forfeitFeeBps: numberOf(f[10]),
+    revenueFeeBps: numberOf(f[11]),
+    settleDelay: numberOf(f[12]),
+    vestingDuration: numberOf(f[13]),
     status: status === 0 ? "active" : "cancelled",
   };
 }

@@ -1,6 +1,7 @@
 use aiken/collection/dict
 use aiken/collection/list
 use aiken/crypto.{ScriptHash}
+use aiken/primitive/bytearray
 use cardano/address.{from_script, from_verification_key}
 use cardano/assets.{Assets, PolicyId, from_asset, from_lovelace}
 use cardano/transaction.{
@@ -38,7 +39,7 @@ validator event_nft(event_script: ScriptHash, seed: OutputReference) {
             when output.datum is {
               InlineDatum(data) -> {
                 expect event: EventDatum = data
-                event_record.is_well_formed(event)
+                event.seed == seed && event_record.is_well_formed(event)
               }
               _ -> False
             },
@@ -55,6 +56,10 @@ validator event_nft(event_script: ScriptHash, seed: OutputReference) {
 
 // --------------------------------- TESTS --------------------------------------
 // ------------------------------------------------------------------------------
+
+/// 64 bytes, the most allowed.
+const long_name =
+  #"78787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
 
 fn nft(quantity: Int) -> Assets {
   from_asset(event_id, event_record.token_name, quantity)
@@ -110,6 +115,7 @@ test create_at_upper_limits() {
   create(
     EventDatum {
       ..free_event(),
+      name: long_name,
       forfeit_fee_bps: 10_000,
       revenue_fee_bps: 10_000,
     },
@@ -211,6 +217,18 @@ test fail_no_datum() fail {
 
 test fail_already_cancelled() fail {
   create(EventDatum { ..free_event(), status: Cancelled })
+}
+
+test fail_other_seed() fail {
+  create(EventDatum { ..free_event(), seed: ref(1) })
+}
+
+test fail_no_name() fail {
+  create(EventDatum { ..free_event(), name: "" })
+}
+
+test fail_long_name() fail {
+  create(EventDatum { ..free_event(), name: bytearray.concat(long_name, "x") })
 }
 
 test fail_short_organizer() fail {
