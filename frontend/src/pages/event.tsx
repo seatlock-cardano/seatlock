@@ -8,14 +8,17 @@ import {
 } from "seatlock-off-chain";
 
 import { Cover, priceLabel, seatsLeft } from "../components/event-card";
+import { PinMap } from "../components/map";
 import { Empty, Icon, Pending, Qr, Share, Ticket } from "../components/ui";
 import { useApp, useChain, useNow } from "../lib/app";
 import { calendarFile, download, fileName } from "../lib/calendar";
 import { faucetUrl } from "../lib/chain";
 import { type EventView, loadEvent } from "../lib/data";
+import { directionsUrl } from "../lib/geo";
 import { ada, clock, duration, moment, percent, plural, shorten, span } from "../lib/format";
 import { phaseLabel, phaseOf } from "../lib/phase";
 import { href, link } from "../lib/routes";
+import { placeOf, townOf } from "../lib/where";
 
 /** An event while it loads, or if it can't be found. Null once there is one. */
 export function EventState({
@@ -91,10 +94,8 @@ export function EventPage({ eventId }: { eventId: string }) {
               </span>
             </li>
             <li>
-              <Icon name="pin" size={24} />
-              <span>
-                <strong>{details.place ?? "Ask the organizer where"}</strong>
-              </span>
+              <Icon name={details.online ? "online" : "pin"} size={24} />
+              <Where details={details} />
             </li>
             {details.link && (
               <li>
@@ -107,6 +108,13 @@ export function EventPage({ eventId }: { eventId: string }) {
               </li>
             )}
           </ul>
+          {details.location && !details.online && (
+            <PinMap
+              point={details.location}
+              area={details.location.approximate}
+              label="Where the event is, on a map"
+            />
+          )}
           {mine.map((seat) => (
             <MySeat
               key={`${seat.ref.txHash}${seat.ref.outputIndex}`}
@@ -129,6 +137,33 @@ export function EventPage({ eventId }: { eventId: string }) {
         </aside>
       </div>
     </main>
+  );
+}
+
+function Where({ details }: { details: EventDetails }) {
+  const { place, location, online } = details;
+  const town = townOf(details);
+  if (online) {
+    return (
+      <span>
+        <strong>Online</strong>
+        {place && <span>{place}</span>}
+      </span>
+    );
+  }
+  return (
+    <span>
+      <strong>{placeOf(details) ?? "Ask the organizer where"}</strong>
+      {place && town && !place.includes(details.city ?? town) && <span>{town}</span>}
+      {location &&
+        (location.approximate ? (
+          <span className="quiet">The map shows the area. Ask the organizer for the exact place.</span>
+        ) : (
+          <a href={directionsUrl(location)} target="_blank" rel="noreferrer">
+            Get directions
+          </a>
+        ))}
+    </span>
   );
 }
 
@@ -309,7 +344,7 @@ export function MySeat({ event, details, seat, linked }: MySeatProps) {
           {linked ? <a href={href.event(event.eventId)}>{record.name}</a> : record.name}
         </h3>
         <p>{span(record.eventStart, record.eventEnd)}</p>
-        {details.place && <p>{details.place}</p>}
+        {placeOf(details) && <p>{placeOf(details)}</p>}
         <p className="quiet">
           {!isValid
             ? "This seat holds the wrong amount, so it can’t be used. You can get it refunded."

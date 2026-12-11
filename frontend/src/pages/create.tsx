@@ -10,24 +10,27 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { COVERS, Cover } from "../components/event-card";
 import { Choice, Field, focusProblem } from "../components/form";
+import { LocationField } from "../components/location-field";
 import { Icon } from "../components/ui";
 import { useApp } from "../lib/app";
 import { ada, clock, duration, moment, parseAda, percent, span, toInput } from "../lib/format";
+import { bytesIn, decimal, text, webAddress, wholeNumber } from "../lib/input";
 import { go, href } from "../lib/routes";
 import { doorKeys } from "../lib/door";
 import { storage } from "../lib/storage";
+import { NOWHERE, placeOf, savedWhere, type Where, whereDetails, whereProblem } from "../lib/where";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MIN = 2_000_000n;
 
-const STEPS = ["About", "Date", "Tickets", "Review"] as const;
+const STEPS = ["About", "Place", "Date", "Tickets", "Review"] as const;
 
 type Form = {
   name: string;
   host: string;
   description: string;
-  place: string;
+  where: Where;
   link: string;
   cover: number;
   start: string;
@@ -53,7 +56,7 @@ function blank(): Form {
     name: "",
     host: "",
     description: "",
-    place: "",
+    where: NOWHERE,
     link: "",
     cover: 0,
     start: toInput(start),
@@ -76,7 +79,8 @@ function savedForm(): Form {
   try {
     const saved = JSON.parse(storage.get("draft") ?? "{}") as Record<string, unknown>;
     for (const key of Object.keys(fresh) as FieldId[]) {
-      if (typeof saved[key] === typeof fresh[key]) (fresh as Record<string, unknown>)[key] = saved[key];
+      if (key === "where") fresh.where = savedWhere(saved.where);
+      else if (typeof saved[key] === typeof fresh[key]) (fresh as Record<string, unknown>)[key] = saved[key];
     }
   } catch {
     // Start again.
@@ -84,7 +88,10 @@ function savedForm(): Form {
   return fresh;
 }
 
-const tooLong = (text: string, limit: number) => new TextEncoder().encode(text.trim()).length > limit;
+const tooLong = (value: string, limit: number) => bytesIn(value.trim()) > limit;
+
+/** Dates further off than this are a slip of the keyboard. */
+const farthest = () => Date.now() + 5 * 365 * DAY;
 
 /** The form as an event, with what is wrong with it. */
 function read(form: Form) {
@@ -106,7 +113,7 @@ function read(form: Form) {
   const details: EventDetails = {
     description: form.description.trim() || undefined,
     host: form.host.trim() || undefined,
-    place: form.place.trim() || undefined,
+    ...whereDetails(form.where),
     link: link || undefined,
     cover: form.cover || undefined,
     capacity,
@@ -117,20 +124,29 @@ function read(form: Form) {
   if (!name) problems.name = "Give your event a name.";
   else if (tooLong(name, MAX_NAME_BYTES)) problems.name = "That name is too long.";
   else if (/[\p{Cc}\p{Cf}]/u.test(name)) problems.name = "Use plain text, without hidden characters.";
-  for (const field of ["host", "description", "place"] as const) {
+  for (const field of ["host", "description"] as const) {
     if (tooLong(form[field], DETAILS_LIMITS[field])) problems[field] = "That is too long.";
   }
   if (detailsProblems({ link: details.link }).length > 0) problems.link = "That isn’t a web address.";
+  problems.where = whereProblem(form.where);
   if (!(start > Date.now())) problems.start = "Choose a time in the future.";
+  else if (start > farthest()) problems.start = "Choose a time in the next five years.";
   if (!(end > start)) problems.end = "It must end after it starts.";
+  else if (end > start + 366 * DAY) problems.end = "An event can last a year at most.";
   if (form.closes === "custom" && !(deadline > start)) {
     problems.deadline = "Check-in must close after the event starts.";
+  } else if (form.closes === "custom" && deadline > start + 2 * 366 * DAY) {
+    problems.deadline = "That is too long after the event.";
   }
   if (deposit === null || deposit < MIN) problems.deposit = "Enter at least 2 ADA.";
   if (price === null || (isPaid && price < MIN)) problems.price = "Enter at least 2 ADA.";
-  if (detailsProblems({ capacity }).length > 0) problems.capacity = "Enter a whole number, or leave it empty.";
-  if (!(settleDelay >= 0)) problems.settleHours = "Enter 0 or more.";
-  if (!(vestingDuration > 0)) problems.vestingDays = "Enter more than 0.";
+  if (detailsProblems({ capacity }).length > 0) problems.capacity = "Enter 1 or more, or leave it empty.";
+  if (isPaid && (form.settleHours === "" || !(settleDelay <= 366 * DAY))) {
+    problems.settleHours = "Enter 0 to 8,760 hours.";
+  }
+  if (!(vestingDuration > 0 && vestingDuration <= 366 * DAY)) {
+    problems.vestingDays = "Enter more than 0, and 365 at most.";
+  }
   return {
     isPaid,
     deposit: deposit ?? 0n,
@@ -147,7 +163,8 @@ function read(form: Form) {
 }
 
 const FIELDS: FieldId[][] = [
-  ["name", "host", "description", "place", "link"],
+  ["name", "host", "description", "link"],
+  ["where"],
   ["start", "end", "deadline"],
   ["deposit", "price", "capacity", "settleHours", "vestingDays"],
   [],
@@ -232,18 +249,23 @@ export function CreatePage() {
     }
   };
 
-  const field = (id: Exclude<FieldId, "cover">, label: string, more: Partial<Parameters<typeof Field>[0]> = {}) => (
+  const field = (id: Exclude<FieldId, "cover" | "where">, label: string, more: Partial<Parameters<typeof Field>[0]> = {}) => (
     <Field
       id={id}
       label={label}
       value={form[id]}
       onChange={(value) => set(id, value as never)}
-      problem={tried ? problems[id] : undefined}
+      problem={problems[id]}
+      tried={tried}
       {...more}
     />
   );
+  const whereText =
+    event.details.online && event.details.place
+      ? `Online: ${event.details.place}`
+      : (placeOf(event.details) ?? "Pin on the map");
   const amount = { inputMode: "decimal", autoComplete: "off" };
-  const when = { type: "datetime-local" };
+  const when = { type: "datetime-local", min: toInput(Date.now()), max: toInput(farthest() + 366 * DAY) };
 
   return (
     <main className="band create" tabIndex={-1}>
@@ -261,18 +283,29 @@ export function CreatePage() {
         <form onSubmit={submit} noValidate className="panel">
           {step === 0 && (
             <>
-              {field("name", "Event name", { input: { placeholder: "Cardano Kampala Meetup", autoComplete: "off" } })}
-              {field("host", "Hosted by", { optional: true, input: { placeholder: "You, or your group" } })}
+              {field("name", "Event name", {
+                input: { placeholder: "Cardano Kampala Meetup", autoComplete: "off" },
+                guard: text(MAX_NAME_BYTES),
+                limit: MAX_NAME_BYTES,
+              })}
+              {field("host", "Hosted by", {
+                optional: true,
+                input: { placeholder: "You, or your group" },
+                guard: text(DETAILS_LIMITS.host),
+                limit: DETAILS_LIMITS.host,
+              })}
               {field("description", "What is it about?", {
                 optional: true,
                 rows: 5,
                 hint: "What will happen, who it’s for, what to bring.",
+                guard: text(DETAILS_LIMITS.description, { lines: true }),
+                limit: DETAILS_LIMITS.description,
               })}
-              {field("place", "Where", {
+              {field("link", "Web page", {
                 optional: true,
-                input: { placeholder: "Venue and address, or “Online”" },
+                input: { placeholder: "https://", inputMode: "url" },
+                guard: webAddress(DETAILS_LIMITS.link),
               })}
-              {field("link", "Web page", { optional: true, input: { placeholder: "https://", inputMode: "url" } })}
               <fieldset className="swatches">
                 <legend>Cover color</legend>
                 {COVERS.map((name, n) => (
@@ -292,6 +325,14 @@ export function CreatePage() {
           )}
 
           {step === 1 && (
+            <LocationField
+              value={form.where}
+              onChange={(update) => setForm((f) => ({ ...f, where: update(f.where) }))}
+              tried={tried}
+            />
+          )}
+
+          {step === 2 && (
             <>
               <div className="pair">
                 {field("start", "Starts", { input: when })}
@@ -318,7 +359,7 @@ export function CreatePage() {
             </>
           )}
 
-          {step === 2 && (
+          {step === 3 && (
             <>
               <Choice
                 legend="What does it cost to come?"
@@ -333,6 +374,7 @@ export function CreatePage() {
               <div className="field">
                 {field("deposit", "Deposit per guest", {
                   input: amount,
+                  guard: decimal(),
                   unit: "ADA",
                   hint: "Enough that people think twice about not coming.",
                 })}
@@ -350,10 +392,11 @@ export function CreatePage() {
                 </div>
               </div>
               {form.kind === "paid" &&
-                field("price", "Ticket price", { input: amount, unit: "ADA", hint: "Yours, after the event." })}
+                field("price", "Ticket price", { input: amount, guard: decimal(), unit: "ADA", hint: "Yours, after the event." })}
               {field("capacity", "Guest limit", {
                 optional: true,
                 input: { inputMode: "numeric", placeholder: "No limit" },
+                guard: wholeNumber(),
                 hint: "Reservations stop when it’s reached, or when the event starts.",
               })}
               <Choice
@@ -386,15 +429,15 @@ export function CreatePage() {
                     can leave it as it is.
                   </p>
                   <div className="pair">
-                    {field("settleHours", "Wait after the event", { input: amount, unit: "hours" })}
-                    {field("vestingDays", "Then pay out over", { input: amount, unit: "days" })}
+                    {field("settleHours", "Wait after the event", { input: amount, guard: decimal(2, 4), unit: "hours" })}
+                    {field("vestingDays", "Then pay out over", { input: amount, guard: decimal(2, 3), unit: "days" })}
                   </div>
                 </details>
               )}
             </>
           )}
 
-          {step === 3 && (
+          {step === 4 && (
             <>
               <h2>Check it over</h2>
               <p>The date, deposit and price can’t be changed after you publish.</p>
@@ -402,13 +445,13 @@ export function CreatePage() {
                 {(
                   [
                     ["Name", event.name, 0],
-                    ["Where", event.details.place ?? "Not given", 0],
-                    ["When", Number.isFinite(event.end) ? span(event.start, event.end) : "", 1],
-                    ["Check-in closes", Number.isFinite(event.deadline) ? moment(event.deadline) : "", 1],
-                    ["Ticket", event.isPaid ? ada(event.price) : "Free", 2],
-                    ["Deposit", ada(event.deposit), 2],
-                    ["Guest limit", event.details.capacity?.toLocaleString() ?? "None", 2],
-                    ["Visibility", form.visibility === "unlisted" ? "Unlisted" : "Public", 2],
+                    ["Where", whereText, 1],
+                    ["When", Number.isFinite(event.end) ? span(event.start, event.end) : "", 2],
+                    ["Check-in closes", Number.isFinite(event.deadline) ? moment(event.deadline) : "", 2],
+                    ["Ticket", event.isPaid ? ada(event.price) : "Free", 3],
+                    ["Deposit", ada(event.deposit), 3],
+                    ["Guest limit", event.details.capacity?.toLocaleString() ?? "None", 3],
+                    ["Visibility", form.visibility === "unlisted" ? "Unlisted" : "Public", 3],
                   ] as [string, string, number][]
                 ).map(([name, value, at]) => (
                   <div key={name}>
@@ -457,9 +500,10 @@ export function CreatePage() {
                 {Number.isFinite(event.start) ? `${span(event.start, event.start).split(",")[0]}, ${clock(event.start)}` : "Date"}
               </p>
               <h3>{event.name || "Event name"}</h3>
-              {event.details.place && (
+              {placeOf(event.details) && (
                 <p className="meta">
-                  <Icon name="pin" size={18} /> {event.details.place}
+                  <Icon name={event.details.online ? "online" : "pin"} size={18} />{" "}
+                  <span>{placeOf(event.details)}</span>
                 </p>
               )}
               <p className="card-foot">

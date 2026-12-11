@@ -67,6 +67,7 @@ export const shorten = (text: string) =>
 
 /** A time for a datetime-local input, in the viewer's time zone. */
 export function toInput(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
   const date = new Date(ms);
   return new Date(ms - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }

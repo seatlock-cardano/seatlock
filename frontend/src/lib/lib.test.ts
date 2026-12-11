@@ -1,10 +1,25 @@
+import type { EventDetails } from "seatlock-off-chain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { calendarFile, fileName } from "./calendar";
 import { explain } from "./errors";
 import { ada, duration, parseAda, plural, soon } from "./format";
+import { blur, distance, readPlace } from "./geo";
+import { bytesIn, decimal, text, webAddress, wholeNumber } from "./input";
 import { phaseOf } from "./phase";
 import { href, parseRoute } from "./routes";
+import {
+  isIn,
+  nearFirst,
+  NOWHERE,
+  pinAt,
+  placeOptions,
+  savedWhere,
+  showArea,
+  whereDetails,
+  whereOf,
+  whereProblem,
+} from "./where";
 
 const eventId = "ab".repeat(28);
 const seat = { txHash: "cd".repeat(32), outputIndex: 3 };
@@ -154,5 +169,139 @@ describe("calendar files", () => {
   it("have a safe name", () => {
     expect(fileName("Kampala: Meet-up #2!")).toBe("kampala-meet-up-2");
     expect(fileName("☕")).toBe("event");
+  });
+});
+
+describe("places", () => {
+  const kampala = { lat: 0.3476, lon: 32.5825 };
+  const nairobi = { lat: -1.2864, lon: 36.8172 };
+  const found = {
+    ...kampala,
+    name: "Acacia Mall, Cooper Road, Kampala",
+    city: "Kampala",
+    country: "Uganda",
+  };
+
+  it("measures distances", () => {
+    expect(distance(kampala, kampala)).toBe(0);
+    expect(distance(kampala, nairobi)).toBeGreaterThan(495);
+    expect(distance(kampala, nairobi)).toBeLessThan(515);
+    // Either side of the date line.
+    expect(distance({ lat: 0, lon: 179.9 }, { lat: 0, lon: -179.9 })).toBeLessThan(23);
+  });
+
+  it("reads what the map service finds", () => {
+    expect(
+      readPlace({
+        lat: "0.33756781",
+        lon: "32.58671234",
+        display_name: "Acacia Mall, Cooper Road, Kololo, Kampala, Central Region, 12345, Uganda",
+        address: { city: "Kampala", postcode: "12345", country: "Uganda" },
+      }),
+    ).toEqual({
+      lat: 0.33757,
+      lon: 32.58671,
+      name: "Acacia Mall, Cooper Road, Kololo, Kampala",
+      city: "Kampala",
+      country: "Uganda",
+    });
+  });
+
+  it("keeps what the organizer wrote when the pin moves", () => {
+    const filled = pinAt(NOWHERE, found);
+    expect(filled.place).toBe(found.name);
+    expect(pinAt(filled, { ...found, name: "Elsewhere" }).place).toBe("Elsewhere");
+    expect(pinAt({ ...filled, place: "Room 4" }, { ...found, name: "Elsewhere" }).place).toBe("Room 4");
+  });
+
+  it("publishes the area only, if asked", () => {
+    const { place, location } = whereDetails(showArea(pinAt(NOWHERE, found), true));
+    expect(place).toBe("Kampala, Uganda");
+    expect(location).toEqual({ ...blur(kampala), approximate: true });
+    expect(location).not.toMatchObject(kampala);
+  });
+
+  it("goes both ways between a form and an event", () => {
+    const venue: EventDetails = { place: "Hall", city: "Kampala", country: "Uganda", location: kampala };
+    const online: EventDetails = { place: "Zoom", online: true };
+    for (const details of [venue, online]) {
+      expect(whereDetails(whereOf(details))).toEqual(expect.objectContaining(details));
+      expect(whereProblem(whereOf(details))).toBeUndefined();
+    }
+    expect(whereProblem(NOWHERE)).toBeDefined();
+    expect(whereProblem({ ...NOWHERE, kind: "online" })).toBeUndefined();
+    // Online events are not in a place, even if one was picked first.
+    expect(whereDetails({ ...pinAt(NOWHERE, found), kind: "online" }).location).toBeUndefined();
+  });
+
+  it("survives a broken draft", () => {
+    for (const saved of [undefined, null, 4, "x", [], { pin: { lat: "1" } }, { pin: 3 }]) {
+      expect(savedWhere(saved)).toEqual(NOWHERE);
+    }
+    expect(savedWhere(pinAt(NOWHERE, found))).toEqual(pinAt(NOWHERE, found));
+  });
+
+  it("finds events by place, and leaves none out", () => {
+    const all = (
+      [
+        { city: "Nairobi", country: "Kenya", location: nairobi },
+        { city: "Kampala", country: "Uganda", location: kampala },
+        { city: "kampala", country: "uganda" },
+        { online: true },
+        { place: "Somewhere" },
+      ] as EventDetails[]
+    ).map((details) => ({ details }) as Parameters<typeof nearFirst>[0][number]);
+    const count = (choice: string, here?: typeof kampala) =>
+      all.filter(({ details }) => isIn(details, choice, here)).length;
+
+    const { online, countries } = placeOptions(all);
+    expect(online).toBe(true);
+    expect(countries.map(({ name }) => name)).toEqual(["Kenya", "Uganda"]);
+    const [, uganda] = countries;
+    expect(uganda!.cities).toHaveLength(1);
+    expect(count(uganda!.all)).toBe(2);
+    expect(count(uganda!.cities[0]![0])).toBe(2);
+    expect(count("")).toBe(5);
+    expect(count("online")).toBe(1);
+    expect(count("near:50", kampala)).toBe(1);
+    expect(count("near:1000", kampala)).toBe(2);
+
+    const { near, others } = nearFirst(all, kampala);
+    expect(near).toEqual([all[1]]);
+    expect([...near, ...others]).toHaveLength(all.length);
+  });
+});
+
+describe("fields", () => {
+  it("take whole numbers only", () => {
+    const guard = wholeNumber(4);
+    expect(guard("12", "1")).toBe("12");
+    expect(guard("12a", "12")).toBe("12");
+    for (const bad of ["1.5", "-1", "1e3", "12345"]) expect(guard(bad, "1"), bad).toBe("1");
+    expect(guard("1,000", "")).toBe("1000");
+    expect(guard("007", "")).toBe("7");
+    expect(guard("", "7")).toBe("");
+  });
+
+  it("take amounts only", () => {
+    const guard = decimal(2);
+    for (const good of ["", "2", "2.", "2.5", "0.05"]) expect(guard(good, "9")).toBe(good);
+    expect(guard("2,5", "2")).toBe("2.5");
+    expect(guard(".5", "")).toBe("0.5");
+    for (const bad of ["x", "2.5.1", "2.555", "-2", "1e5"]) expect(guard(bad, "2"), bad).toBe("2");
+  });
+
+  it("hold no more text than fits", () => {
+    const guard = text(8);
+    expect(guard("12345678", "")).toBe("12345678");
+    expect(guard("123456789", "12345678")).toBe("12345678");
+    // Typing in the middle of a full box doesn't push out its end.
+    expect(guard("1x2345678", "12345678")).toBe("12345678");
+    // Never half a character.
+    expect(guard("☕☕☕", "")).toBe("☕☕");
+    expect(bytesIn(guard("é".repeat(9), ""))).toBe(8);
+    expect(guard("a\nb\u0000", "")).toBe("ab");
+    expect(text(8, { lines: true })("a\nb", "")).toBe("a\nb");
+    expect(webAddress(30)(" https://a b.com ", "")).toBe("https://ab.com");
   });
 });

@@ -685,9 +685,11 @@ a.card:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow: hidden;
   color: var(--muted);
   font-size: 16px;
+}
+.meta span {
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -772,7 +774,6 @@ main.band > section:not(.panel) + section {
   top: 13px;
 }
 .filters .search input {
-  width: 270px;
   min-height: 46px;
   padding-left: 42px;
   border-color: var(--line);
@@ -1056,6 +1057,119 @@ dd {
 }
 .payout .amount {
   font-size: 34px;
+}
+
+/* Places and maps */
+.filters .search {
+  flex: 1 1 260px;
+}
+.filters .search input {
+  width: 100%;
+}
+.place-select select {
+  width: auto;
+  max-width: 260px;
+  min-height: 46px;
+  border-color: var(--line);
+}
+.near-me {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.near-me button:not(.text) {
+  gap: 8px;
+}
+.map {
+  /* Keeps the map's own layers under the header. */
+  isolation: isolate;
+  width: 100%;
+  height: 280px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #e3e9f8;
+  font: inherit;
+}
+.map.picker {
+  height: 320px;
+}
+.map.tall {
+  height: min(560px, 70vh);
+}
+.map.picker.leaflet-grab {
+  cursor: crosshair;
+}
+.map-pin svg {
+  display: block;
+  filter: drop-shadow(0 2px 3px rgb(8 24 80 / 0.4));
+}
+.map-pin path {
+  fill: var(--blue);
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+.map-pin circle {
+  fill: #fff;
+}
+.map .leaflet-control-attribution {
+  font-size: 12px;
+}
+.map-events {
+  display: grid;
+  width: 210px;
+  gap: 2px;
+  font: 16px/1.4 "DM Sans Variable", system-ui, sans-serif;
+}
+.map .map-events a {
+  color: var(--blue);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.map-events span + a {
+  margin-top: 8px;
+}
+.location {
+  display: grid;
+  gap: 24px;
+}
+.find {
+  display: flex;
+  gap: 10px;
+}
+.find .search {
+  flex: 1;
+  width: auto;
+}
+.find .search input {
+  padding-left: 42px;
+}
+.found {
+  display: grid;
+  padding: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  list-style: none;
+}
+.found li + li {
+  border-top: 1px solid var(--line);
+}
+.found button {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  color: var(--ink);
+  font-weight: 500;
+  text-align: left;
+}
+.map-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.map-foot button {
+  flex: none;
 }
 
 /* Creating */
@@ -1462,7 +1576,16 @@ button.icon {
   .filters,
   .search,
   .filters .search input,
-  .segments {
+  .section-head .segments {
+    width: 100%;
+  }
+  .filters .search {
+    flex-basis: 100%;
+  }
+  .place-select {
+    flex: 1;
+  }
+  .place-select select {
     width: 100%;
   }
   .segments button {
