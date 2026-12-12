@@ -51,6 +51,10 @@ attendee who showed up their deposit.
   authenticates the event record. Its policy id is the **event id**, and its
   asset name is always `event`. It stays
   at the `event` script forever.
+- **Info NFT**: one token named `info` under the same policy. It marks the
+  event's **details UTxO**, which only the organizer can move: the event's
+  details are metadata of the transaction that made it. Guests change the
+  record when they register or report, so the details cannot live there.
 - **Badge**: proof of attendance, minted under the `vault` script's own policy,
   so all events share one badge policy id. Asset name =
   `blake2b_256(event_id ++ attendee key hash)` (32 bytes), which ties the badge to one
@@ -85,9 +89,11 @@ its own script address.
 
 Parameters: `event_script: ScriptHash`, `seed: OutputReference`.
 
-- Mint: `seed` is spent, exactly +1 token is minted, and it is sent to the
-  `event_script` address with a well-formed `EventDatum` whose status is
-  `Active`.
+- Mint: `seed` is spent; exactly +1 `event` and +1 `info` are minted. The
+  `event` token goes to the `event_script` address with a well-formed
+  `EventDatum`, and the `info` token to the same address with the datum
+  `InfoDatum { organizer }`, the record's organizer. Each of these outputs
+  holds only ADA and its token, with no reference script.
 - Burn: never allowed.
 
 ### `event` (spending validator)
@@ -139,9 +145,13 @@ An `EventDatum` is **well-formed** if:
 - `capacity` is from 1 to 60
 - `guests` and `reports` are empty, and `status` is `Active`
 
-`event_nft` checks this when the event is created, that the record's `seed` is
-its own `seed` parameter, and that the record's output
-holds only ADA and the Event NFT, with no reference script.
+`event_nft` checks this when the event is created, and that the record's
+`seed` is its own `seed` parameter.
+
+The `event` script also holds the details UTxO, with datum
+`InfoDatum { organizer: VerificationKeyHash }`. It can be spent only with
+`UpdateDetails`, signed by that organizer, with an output back at the same
+address that keeps its value and datum and has no reference script.
 
 Redeemers:
 
@@ -152,6 +162,7 @@ Redeemers:
 | `Register { guest }` | Signed by `guest`; validity range ends before `claim_deadline`; `guest` is not in `guests`, and `guests` is shorter than `capacity`; an output at the vault (any stake part) holds exactly `deposit + ticket_price` lovelace, no reference script and an inline `SeatDatum` for this event whose `attendee` has payment key `guest`; `guest` is added to the front of `guests`. |
 | `Report { guest }` | Signed by `guest`; `guest` is in `guests` and not in `reports`; validity range ends at or before `review_end`; `guest` is added to the front of `reports`. |
 | `Confirm` | Anyone; `reports` is empty; validity range starts after `review_end` and ends at or before `decision_end`; the reference inputs hold the badges of at least 60% of `guests` (see [Attendance](#attendance)); `status` becomes `Confirmed`. |
+| `UpdateDetails` | Never, on the record: only on the details UTxO. |
 | `Decide { approve }` | Signed by the admin. `approve = True`: validity range as for `Confirm`, and `status` becomes `Confirmed`. `approve = False`: at any time, `status` becomes `Cancelled`. |
 
 Every redeemer requires `status = Active` and an output at the same `event`
@@ -323,7 +334,8 @@ the same moment means one of them sends again.
 
 | Transaction | Inputs | Outputs | Mint |
 |---|---|---|---|
-| Create event | seed UTxO | event script: Event NFT + `EventDatum` | +1 Event NFT |
+| Create event | seed UTxO | event script: Event NFT + `EventDatum`; Info NFT + `InfoDatum`; details as metadata | +1 Event NFT, +1 Info NFT |
+| Update details | details UTxO (`UpdateDetails`) | event script: Info NFT + `InfoDatum`; details as metadata | |
 | Register | event (`Register`), attendee wallet | event script: record with the guest added; vault: exactly `deposit + ticket_price` + `SeatDatum` | |
 | Claim | seat (`Claim`); ref: event | attendee: deposit + badge; vault revenue (paid) | +1 badge |
 | Report | event (`Report`) | event script: record with the report added | |
@@ -374,9 +386,10 @@ The validators cannot check these, so anything that registers attendees must:
 ## Event details
 
 What an organizer tells people about an event, beyond its record, is metadata
-of the transaction that made the event's current UTxO, under label `73285625`
-("SEATLOCK" on a phone's keypad). The organizer signs that transaction, so
-nobody else can change it. No validator reads it.
+of the transaction that made the event's current **details UTxO** (the one
+holding the Info NFT), under label `73285625` ("SEATLOCK" on a phone's keypad).
+Only the organizer can make that transaction, so nobody else can change the
+details. No validator reads them.
 
 ```
 { <event id, in hex>: {
@@ -393,9 +406,9 @@ nobody else can change it. No validator reads it.
 } }
 ```
 
-All fields are optional. To change them, the organizer sends `UpdateScanner`
-with the key the event already has. Every transaction that updates an event
-must repeat its details, or they are lost.
+All fields are optional. To change them, the organizer spends the details UTxO
+with `UpdateDetails`, in a transaction carrying the new details. It does not
+touch the record, so it never collides with a registration.
 
 - `unlisted` hides an event from the app's list only. Like everything on the
   chain, the event and its seats stay public.

@@ -13,6 +13,9 @@ use seatlock/types.{Active, EventDatum, EventId, Time}
 /// The asset name of every Event NFT. The policy id tells events apart.
 pub const token_name = "event"
 
+/// The asset name of every Info NFT, which marks an event's details UTxO.
+pub const info_token_name = "info"
+
 /// The least an output we pay out must be able to hold: 2 ADA.
 pub const min_lovelace = 2_000_000
 

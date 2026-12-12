@@ -63,6 +63,13 @@ pub type EventDatum {
   status: EventStatus,
 }
 
+/// The datum of an event's details UTxO, which holds the Info NFT. What the
+/// organizer tells people about the event travels as metadata of the
+/// transaction that made this UTxO, and only the organizer can make one.
+pub type InfoDatum {
+  organizer: VerificationKeyHash,
+}
+
 pub type EventRedeemer {
   UpdateScanner { key: VerificationKey }
   Cancel
@@ -74,6 +81,8 @@ pub type EventRedeemer {
   Confirm
   /// The admin's decision on an event that could not confirm itself.
   Decide { approve: Bool }
+  /// Spend the details UTxO, to publish new details.
+  UpdateDetails
 }
 
 pub type VaultDatum {

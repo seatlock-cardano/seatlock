@@ -15,7 +15,8 @@ use seatlock/fixtures.{
 }
 use seatlock/types.{
   Active, Cancel, Cancelled, Confirm, Confirmed, Decide, EventDatum,
-  EventRedeemer, Register, Report, SeatDatum, UpdateScanner,
+  EventRedeemer, InfoDatum, Register, Report, SeatDatum, UpdateDetails,
+  UpdateScanner,
 }
 use seatlock/validity
 
@@ -26,93 +27,121 @@ use seatlock/validity
 /// cannot confirm themselves.
 validator event(vault: ScriptHash, admin: VerificationKeyHash) {
   spend(
-    datum: Option<EventDatum>,
+    datum: Option<Data>,
     redeemer: EventRedeemer,
     own_ref: OutputReference,
     tx: Transaction,
   ) {
-    expect Some(record) = datum
+    expect Some(data) = datum
     let own = resolve_input(tx.inputs, own_ref)
     let signed = fn(key) { list.has(tx.extra_signatories, key) }
-    let first = fn() { validity.first_instant(tx.validity_range) }
-    let last = fn() { validity.last_instant(tx.validity_range) }
-    let updated = when redeemer is {
-      UpdateScanner { key } -> {
-        expect signed(record.organizer)
-        expect event_record.is_scanner_key(key)
-        EventDatum { ..record, scanner_key: key }
+    if data is record: EventDatum {
+      spend_record(record, redeemer, own, vault, admin, signed, tx)
+    } else {
+      // The details UTxO: only its organizer can move it, and it stays here.
+      expect info: InfoDatum = data
+      and {
+        redeemer == UpdateDetails,
+        signed(info.organizer),
+        keeps(tx.outputs, own, data),
       }
-      Cancel -> {
-        expect signed(record.organizer)
-        EventDatum { ..record, status: Cancelled }
-      }
-      Register { guest } -> {
-        let event_id = own_event_id(own)
-        expect and {
-            signed(guest),
-            last() < record.claim_deadline,
-            !list.has(record.guests, guest),
-            list.length(record.guests) < record.capacity,
-            pays_seat(tx.outputs, record, event_id, vault, guest),
-          }
-        EventDatum { ..record, guests: [guest, ..record.guests] }
-      }
-      Report { guest } -> {
-        expect and {
-            signed(guest),
-            list.has(record.guests, guest),
-            !list.has(record.reports, guest),
-            last() <= event_record.review_end(record),
-          }
-        EventDatum { ..record, reports: [guest, ..record.reports] }
-      }
-      Confirm -> {
-        let event_id = own_event_id(own)
-        expect and {
-            record.reports == [],
-            is_decision_time(record, first(), last()),
-            event_record.has_attendance(
-              event_record.attendance(
-                event_id,
-                record.guests,
-                vault,
-                tx.reference_inputs,
-              ),
-              list.length(record.guests),
-            ),
-          }
-        EventDatum { ..record, status: Confirmed }
-      }
-      Decide { approve } -> {
-        expect signed(admin)
-        if approve {
-          expect is_decision_time(record, first(), last())
-          EventDatum { ..record, status: Confirmed }
-        } else {
-          EventDatum { ..record, status: Cancelled }
-        }
-      }
-    }
-    let updated_data: Data = updated
-    and {
-      record.status == Active,
-      list.any(
-        tx.outputs,
-        fn(output) {
-          and {
-            output.address == own.address,
-            output.datum == InlineDatum(updated_data),
-            output.reference_script == None,
-            assets.match(output.value, own.value, >=),
-          }
-        },
-      ),
     }
   }
 
   else(_) {
     fail
   }
+}
+
+fn spend_record(
+  record: EventDatum,
+  redeemer: EventRedeemer,
+  own: Output,
+  vault: ScriptHash,
+  admin: VerificationKeyHash,
+  signed: fn(VerificationKeyHash) -> Bool,
+  tx: Transaction,
+) -> Bool {
+  let first = fn() { validity.first_instant(tx.validity_range) }
+  let last = fn() { validity.last_instant(tx.validity_range) }
+  let updated = when redeemer is {
+    UpdateScanner { key } -> {
+      expect signed(record.organizer)
+      expect event_record.is_scanner_key(key)
+      EventDatum { ..record, scanner_key: key }
+    }
+    Cancel -> {
+      expect signed(record.organizer)
+      EventDatum { ..record, status: Cancelled }
+    }
+    Register { guest } -> {
+      let event_id = own_event_id(own)
+      expect and {
+          signed(guest),
+          last() < record.claim_deadline,
+          !list.has(record.guests, guest),
+          list.length(record.guests) < record.capacity,
+          pays_seat(tx.outputs, record, event_id, vault, guest),
+        }
+      EventDatum { ..record, guests: [guest, ..record.guests] }
+    }
+    Report { guest } -> {
+      expect and {
+          signed(guest),
+          list.has(record.guests, guest),
+          !list.has(record.reports, guest),
+          last() <= event_record.review_end(record),
+        }
+      EventDatum { ..record, reports: [guest, ..record.reports] }
+    }
+    Confirm -> {
+      let event_id = own_event_id(own)
+      expect and {
+          record.reports == [],
+          is_decision_time(record, first(), last()),
+          event_record.has_attendance(
+            event_record.attendance(
+              event_id,
+              record.guests,
+              vault,
+              tx.reference_inputs,
+            ),
+            list.length(record.guests),
+          ),
+        }
+      EventDatum { ..record, status: Confirmed }
+    }
+    Decide { approve } -> {
+      expect signed(admin)
+      if approve {
+        expect is_decision_time(record, first(), last())
+        EventDatum { ..record, status: Confirmed }
+      } else {
+        EventDatum { ..record, status: Cancelled }
+      }
+    }
+    UpdateDetails -> fail
+  }
+  and {
+    record.status == Active,
+    keeps(tx.outputs, own, updated),
+  }
+}
+
+/// An output back at this UTxO's address, with at least its value, the given
+/// datum, and no reference script.
+fn keeps(outputs: List<Output>, own: Output, datum: Data) -> Bool {
+  list.any(
+    outputs,
+    fn(output) {
+      and {
+        output.address == own.address,
+        output.datum == InlineDatum(datum),
+        output.reference_script == None,
+        assets.match(output.value, own.value, >=),
+      }
+    },
+  )
 }
 
 /// After the review period, and before refunds open.
@@ -189,7 +218,8 @@ fn update_tx(before: EventDatum, after: EventDatum) -> Transaction {
 }
 
 fn run(before: EventDatum, redeemer: EventRedeemer, tx: Transaction) -> Bool {
-  event.spend(vault_hash, admin_key, Some(before), redeemer, ref(1), tx)
+  let datum: Data = before
+  event.spend(vault_hash, admin_key, Some(datum), redeemer, ref(1), tx)
 }
 
 fn cancel_tx() -> Transaction {
@@ -987,4 +1017,83 @@ test fail_approve_marks_cancelled() fail {
 
 test fail_reject_takes_record() fail {
   decide(five(), False, Transaction { ..decide_tx(five(), False), outputs: [] })
+}
+
+// -------------------------------------------------------------------- Details
+
+fn info_input() -> Input {
+  Input {
+    output_reference: ref(2),
+    output: pay(
+      from_script(#"20202020202020202020202020202020202020202020202020202020"),
+      from_lovelace(2 * ada)
+        |> assets.add(event_id, event_record.info_token_name, 1),
+      inline(InfoDatum { organizer: organizer_key }),
+    ),
+  }
+}
+
+fn details_tx() -> Transaction {
+  Transaction {
+    ..tx_at(interval.everything),
+    inputs: [info_input()],
+    outputs: [info_input().output],
+    extra_signatories: [organizer_key],
+  }
+}
+
+fn update_details(redeemer: EventRedeemer, tx: Transaction) -> Bool {
+  let datum: Data = InfoDatum { organizer: organizer_key }
+  event.spend(vault_hash, admin_key, Some(datum), redeemer, ref(2), tx)
+}
+
+test update_details_any_time() {
+  update_details(UpdateDetails, details_tx())
+}
+
+test fail_update_details_unsigned() fail {
+  update_details(
+    UpdateDetails,
+    Transaction { ..details_tx(), extra_signatories: [stranger_key] },
+  )
+}
+
+test fail_update_details_by_guest() fail {
+  update_details(
+    UpdateDetails,
+    Transaction { ..details_tx(), extra_signatories: [attendee_key] },
+  )
+}
+
+test fail_update_details_other_redeemer() fail {
+  update_details(Cancel, details_tx())
+}
+
+test fail_update_details_takes_nft() fail {
+  update_details(
+    UpdateDetails,
+    Transaction {
+      ..details_tx(),
+      outputs: [Output { ..info_input().output, value: from_lovelace(2 * ada) }],
+    },
+  )
+}
+
+test fail_update_details_changes_owner() fail {
+  update_details(
+    UpdateDetails,
+    Transaction {
+      ..details_tx(),
+      outputs: [
+        Output {
+          ..info_input().output,
+          datum: inline(InfoDatum { organizer: stranger_key }),
+        },
+      ],
+    },
+  )
+}
+
+test fail_update_details_on_record() fail {
+  run(free_event(), UpdateDetails, update_tx(free_event(), free_event()))
 }
