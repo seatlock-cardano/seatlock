@@ -379,11 +379,13 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
     const feesBefore = await balance(deployment.feeAddress);
     await send(await organizer.seatlock.settle(event, paid));
     const fee = (await balance(deployment.feeAddress)) - feesBefore;
-    expect(fee).toBe(800_000n); // 2% of 40 ADA
+    // 2% of 40 ADA, raised to the least an output can hold; the organizer adds the rest.
+    expect(fee).toBeGreaterThanOrEqual(800_000n);
+    expect(fee).toBeLessThan(1_500_000n);
     expect(await organizer.seatlock.listRevenue(event)).toEqual([]);
 
     let [payout] = await organizer.seatlock.listPayouts();
-    expect(payout!.locked).toBe(40n * ADA - fee);
+    expect(payout!.locked).toBe(40n * ADA - 800_000n);
     await waitUntil(provider, payout!.terms.endTime + 2 * SECOND);
     [payout] = await organizer.seatlock.listPayouts();
     const before = await balance(organizer.address);
