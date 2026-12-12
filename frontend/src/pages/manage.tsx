@@ -63,7 +63,7 @@ function Manage({ view, isNew }: { view: EventView; isNew: boolean }) {
     ["Guests", `${record.guests.length.toLocaleString()} of ${record.capacity.toLocaleString()}`],
   ];
   if (phase !== "open") {
-    stats.push([phase === "checkin" ? "Not checked in yet" : "Didn’t come", valid.length.toLocaleString()]);
+    stats.push([phase === "checkin" ? "Not checked in yet" : "No-shows to collect", valid.length.toLocaleString()]);
   }
   if (!isPaid) stats.push(["Deposits held", ada(seatPrice(record) * BigInt(valid.length))]);
   if (isPaid) stats.push(["Ticket money", ada(revenue.reduce((sum, r) => sum + r.lovelace, 0n))]);
@@ -121,6 +121,7 @@ function Manage({ view, isNew }: { view: EventView; isNew: boolean }) {
         {isActive && (
           <div>
             {isOn && <Guests view={view} />}
+            <Leaving view={view} />
             <EditDetails
               key={`${event.info?.input.txHash}${Object.keys(view.details).length}`}
               view={view}
@@ -324,6 +325,28 @@ function Guests({ view: { event, valid } }: { view: EventView }) {
           </button>
         </>
       )}
+    </section>
+  );
+}
+
+/** Guests who gave up their seat, and why. */
+function Leaving({ view: { event } }: { view: EventView }) {
+  const { data } = useChain(`leaving:${event.eventId}:${event.utxo.input.txHash}`, (chain) =>
+    chain.seatlockFor().listLeaving(event),
+  );
+  if (!data || data.length === 0) return null;
+  return (
+    <section className="panel">
+      <h2>Gave up their seat</h2>
+      <p>
+        {plural(data.length, "guest")} left, and got their money back. Their seats are free for
+        others.
+      </p>
+      <ul className="reasons">
+        {data.map(({ txHash, reason }) => (
+          <li key={txHash}>“{reason}”</li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -563,7 +586,7 @@ function TicketMoney({ view: { event, revenue } }: { view: EventView }) {
       <strong className="amount">{ada(total)}</strong>
       <p>
         {now < from
-          ? `It grows as guests check in. You can start the payout on ${moment(from)}.`
+          ? `You can start the payout on ${moment(from)}.`
           : revenue.length > 0
             ? `Start the payout, and it arrives over ${duration(record.vestingDuration)}.`
             : "Nothing to pay out right now."}

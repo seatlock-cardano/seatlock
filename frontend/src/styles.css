@@ -1732,3 +1732,22 @@ img.cover {
   color: var(--muted);
   text-decoration: line-through;
 }
+
+/* Giving up a seat */
+.leave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 12px;
+}
+.leave-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+.reasons {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
