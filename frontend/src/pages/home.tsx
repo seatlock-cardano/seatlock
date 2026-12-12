@@ -69,11 +69,14 @@ export function HomePage() {
           </div>
           <div>
             <h3>You don’t come</h3>
-            <p>It goes to the event, which held a seat for you.</p>
+            <p>It goes to the event, which held a seat for you. At a paid event, you lose the ticket.</p>
           </div>
           <div>
             <h3>The event is cancelled</h3>
-            <p>You get everything back, if the organizer cancels it here before it starts.</p>
+            <p>
+              You get everything back. And if it never happened, the organizer isn’t paid: no proof,
+              no money.
+            </p>
           </div>
         </div>
         <a href={href.how}>See how it works</a>

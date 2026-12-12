@@ -1,5 +1,7 @@
 import type { ChainConnection, EventDetails, SeatLock, SeatLockEvent, TxWallet } from "seatlock-off-chain";
 
+import { setPeriods } from "./phase";
+
 export const network = __CHAIN__.network;
 export const isDevnet = network === "devnet";
 export const networkId = network === "mainnet" ? 1 : 0;
@@ -64,11 +66,13 @@ async function connect(): Promise<Chain> {
   );
   const { provider } = connection;
   const seatlockFor = (wallet?: TxWallet) => new sdk.SeatLock({ ...connection, wallet, deployment });
+  setPeriods(seatlockFor().periods);
 
   // Details never change for a given transaction, so ask for each only once.
   // None at all may only mean that the network service hasn't seen them yet.
   const known = new Map<string, EventDetails>();
-  const keyOf = (event: SeatLockEvent) => `${event.eventId}${event.utxo.input.txHash}`;
+  // Details live on the event's details UTxO, which only its organizer moves.
+  const keyOf = (event: SeatLockEvent) => `${event.eventId}${event.info?.input.txHash}`;
   const readDetails = async (events: readonly SeatLockEvent[]) => {
     const unknown = events.filter((event) => !known.has(keyOf(event)));
     const found = await seatlockFor().readDetails(unknown);

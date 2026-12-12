@@ -1,7 +1,9 @@
-import type { EventDetails, EventRecord } from "seatlock-off-chain";
+import type { EventRecord } from "seatlock-off-chain";
 
 import type { EventSummary } from "../lib/data";
 import { away } from "../lib/geo";
+import { useState } from "react";
+
 import { ada, clock, plural, soon } from "../lib/format";
 import { phaseLabel, phaseOf } from "../lib/phase";
 import { href } from "../lib/routes";
@@ -11,8 +13,28 @@ import { Icon } from "./ui";
 /** How many colors `details.cover` can pick from. */
 export const COVERS = ["Cobalt", "Ink", "Plum", "Forest", "Teal", "Rust"];
 
-/** Seats in rows, one of them taken: the same for the same event every time. */
-export function Cover({ seed, color = 0 }: { seed: string; color?: number }) {
+/**
+ * The event's picture, if its organizer gave one that loads. Otherwise seats
+ * in rows, one of them taken: the same for the same event every time.
+ */
+export function Cover({ seed, color = 0, image }: { seed: string; color?: number; image?: string }) {
+  const [broken, setBroken] = useState<string>();
+  if (image && broken !== image) {
+    return (
+      <img
+        className="cover"
+        src={image}
+        alt=""
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(image)}
+      />
+    );
+  }
+  return <Seats seed={seed} color={color} />;
+}
+
+function Seats({ seed, color }: { seed: string; color: number }) {
   const at = (n: number) => seed.charCodeAt(n % seed.length) * (n + 7);
   const columns = 18;
   const rows = 6;
@@ -45,13 +67,9 @@ export function priceLabel(record: EventRecord): string {
   return record.ticketPrice > 0n ? `${ada(record.ticketPrice)} ticket` : "Free";
 }
 
-/**
- * Seats the organizer still offers, or null if there is no limit. Only true
- * before the event starts: a seat leaves the chain when its guest checks in.
- */
-export function seatsLeft(details: EventDetails, taken: number): number | null {
-  return details.capacity === undefined ? null : Math.max(0, details.capacity - taken);
-}
+/** Seats still free: the limit is on chain, with the list of guests. */
+export const seatsLeft = (record: EventRecord): number =>
+  Math.max(0, record.capacity - record.guests.length);
 
 export function EventCard({
   summary: { event, details, taken },
@@ -68,12 +86,12 @@ export function EventCard({
   const { record, eventId } = event;
   const phase = phaseOf(record, now);
   const place = placeOf(details);
-  const left = seatsLeft(details, taken);
+  const left = seatsLeft(record);
   const isOver = phase === "closed" || phase === "cancelled";
   return (
     <a className={`card event-card ${isOver ? "over" : ""}`} href={to}>
       <div className="card-cover">
-        <Cover seed={eventId} color={details.cover} />
+        <Cover seed={eventId} color={details.cover} image={details.image} />
         {phase !== "open" && <span className={`pill ${phase}`}>{phaseLabel(record, now)}</span>}
       </div>
       <div className="card-body">
@@ -90,13 +108,13 @@ export function EventCard({
         <p className="card-foot">
           <span>
             <strong>{priceLabel(record)}</strong>
-            <span className="quiet">{ada(record.deposit)} deposit</span>
+            {record.deposit > 0n && <span className="quiet">{ada(record.deposit)} deposit</span>}
           </span>
           {phase === "open" && (
             <span className="quiet">
               {left === 0
                 ? "Full"
-                : left !== null && left <= 10
+                : left <= 10
                   ? `${plural(left, "seat")} left`
                   : taken > 0
                     ? `${taken.toLocaleString()} reserved`

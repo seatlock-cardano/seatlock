@@ -107,6 +107,13 @@ export function LocationField({
       />
       {!isOnline && (
         <>
+          <ol className="numbered small map-steps">
+            <li className={value.pin ? "done" : undefined}>
+              Search for the venue, or tap “I’m there now” if you are.
+            </li>
+            <li>Zoom in and drag the pin onto the entrance guests should use.</li>
+            <li>Write the address as guests should read it, below the map.</li>
+          </ol>
           <div className="field">
             <label htmlFor="find">Find it on the map</label>
             <div className="find">
@@ -175,7 +182,7 @@ export function LocationField({
                 {busy === "name"
                   ? "Looking up the address…"
                   : value.pin
-                    ? `${town ? `Listed under ${town}. ` : ""}Drag the pin to move it.`
+                    ? `${town ? `Listed under ${town}. ` : ""}Is the pin on the entrance? Guests’ maps lead them to it. Drag it to move it.`
                     : "Tap the map to place a pin. People nearby will find your event more easily."}
               </p>
               {value.pin ? (

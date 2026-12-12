@@ -2,7 +2,7 @@ import { EventCard } from "../components/event-card";
 import { Empty, Pending } from "../components/ui";
 import { useApp, useChain, useNow } from "../lib/app";
 import { loadMine } from "../lib/data";
-import { phaseOf } from "../lib/phase";
+import { moneyOf, phaseOf } from "../lib/phase";
 import { href } from "../lib/routes";
 import type { Wallet } from "../lib/wallet";
 import { MySeat } from "./event";
@@ -25,12 +25,14 @@ function Mine({ wallet }: { wallet: Wallet }) {
   );
   if (!data) return <Pending problem={problem} reload={reload} shape="rows" />;
   const phaseAt = (seat: (typeof data.seats)[number]) =>
-    seat.isValid ? phaseOf(seat.event.record, now) : "cancelled";
+    !seat.isValid || moneyOf(seat.event.record, now) === "refunding"
+      ? "refund"
+      : phaseOf(seat.event.record, now);
   const byStart = data.seats
     .slice()
     .sort((a, b) => a.event.record.eventStart - b.event.record.eventStart);
   const groups = [
-    ["Money to collect", byStart.filter((seat) => phaseAt(seat) === "cancelled")],
+    ["Money to collect", byStart.filter((seat) => phaseAt(seat) === "refund")],
     ["Coming up", byStart.filter((seat) => ["open", "checkin"].includes(phaseAt(seat)))],
     ["Missed", byStart.filter((seat) => phaseAt(seat) === "closed")],
   ] as const;

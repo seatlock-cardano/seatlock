@@ -3,13 +3,14 @@ import {
   DETAILS_LIMITS,
   detailsProblems,
   type EventDetails,
+  MAX_CAPACITY,
   MAX_NAME_BYTES,
   newScannerKey,
 } from "seatlock-off-chain";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { COVERS, Cover } from "../components/event-card";
-import { Choice, Field, focusProblem } from "../components/form";
+import { Choice, Field, focusProblem, ImageFields } from "../components/form";
 import { LocationField } from "../components/location-field";
 import { Icon } from "../components/ui";
 import { useApp } from "../lib/app";
@@ -32,6 +33,8 @@ type Form = {
   description: string;
   where: Where;
   link: string;
+  image: string;
+  badgeImage: boolean;
   cover: number;
   start: string;
   end: string;
@@ -43,7 +46,6 @@ type Form = {
   price: string;
   capacity: string;
   visibility: "public" | "unlisted";
-  settleHours: string;
   vestingDays: string;
 };
 type FieldId = keyof Form;
@@ -58,6 +60,8 @@ function blank(): Form {
     description: "",
     where: NOWHERE,
     link: "",
+    image: "",
+    badgeImage: false,
     cover: 0,
     start: toInput(start),
     end: toInput(start + 3 * HOUR),
@@ -66,9 +70,8 @@ function blank(): Form {
     kind: "free",
     deposit: "10",
     price: "20",
-    capacity: "",
+    capacity: String(MAX_CAPACITY),
     visibility: "public",
-    settleHours: "24",
     vestingDays: "7",
   };
 }
@@ -96,27 +99,34 @@ const farthest = () => Date.now() + 5 * 365 * DAY;
 /** The form as an event, with what is wrong with it. */
 function read(form: Form) {
   const isPaid = form.kind === "paid";
-  const deposit = parseAda(form.deposit);
+  // A paid event takes no deposit: a guest who doesn't come loses the ticket.
+  const deposit = isPaid ? 0n : parseAda(form.deposit);
   const price = isPaid ? parseAda(form.price) : 0n;
   const start = new Date(form.start).getTime();
   const end = new Date(form.end).getTime();
   const deadline =
     form.closes === "custom" ? new Date(form.deadline).getTime() : end + Number(form.closes) * HOUR;
-  const settleDelay = isPaid ? Math.round(Number(form.settleHours) * HOUR) : DEFAULT_TERMS.settleDelay;
+  // Nothing is paid before the review period ends, a day after check-in closes.
+  const settleDelay = DEFAULT_TERMS.settleDelay;
   const vestingDuration = isPaid
     ? Math.round(Number(form.vestingDays) * DAY)
     : DEFAULT_TERMS.vestingDuration;
-  const capacity = form.capacity.trim() === "" ? undefined : Number(form.capacity);
+  const capacity = Number(form.capacity);
   const name = form.name.trim();
-  let link = form.link.trim();
-  if (link && !/^[a-z]+:/i.test(link)) link = `https://${link}`;
+  const web = (typed: string) => {
+    const url = typed.trim();
+    return url && !/^[a-z]+:/i.test(url) ? `https://${url}` : url;
+  };
+  const link = web(form.link);
+  const image = web(form.image);
   const details: EventDetails = {
     description: form.description.trim() || undefined,
     host: form.host.trim() || undefined,
     ...whereDetails(form.where),
     link: link || undefined,
     cover: form.cover || undefined,
-    capacity,
+    image: image || undefined,
+    badgeImage: (image && form.badgeImage) || undefined,
     unlisted: form.visibility === "unlisted" || undefined,
   };
 
@@ -128,6 +138,7 @@ function read(form: Form) {
     if (tooLong(form[field], DETAILS_LIMITS[field])) problems[field] = "That is too long.";
   }
   if (detailsProblems({ link: details.link }).length > 0) problems.link = "That isn’t a web address.";
+  if (detailsProblems({ image: details.image }).length > 0) problems.image = "That isn’t a web address.";
   problems.where = whereProblem(form.where);
   if (!(start > Date.now())) problems.start = "Choose a time in the future.";
   else if (start > farthest()) problems.start = "Choose a time in the next five years.";
@@ -138,11 +149,10 @@ function read(form: Form) {
   } else if (form.closes === "custom" && deadline > start + 2 * 366 * DAY) {
     problems.deadline = "That is too long after the event.";
   }
-  if (deposit === null || deposit < MIN) problems.deposit = "Enter at least 2 ADA.";
+  if (!isPaid && (deposit === null || deposit < MIN)) problems.deposit = "Enter at least 2 ADA.";
   if (price === null || (isPaid && price < MIN)) problems.price = "Enter at least 2 ADA.";
-  if (detailsProblems({ capacity }).length > 0) problems.capacity = "Enter 1 or more, or leave it empty.";
-  if (isPaid && (form.settleHours === "" || !(settleDelay <= 366 * DAY))) {
-    problems.settleHours = "Enter 0 to 8,760 hours.";
+  if (!(Number.isInteger(capacity) && capacity >= 1 && capacity <= MAX_CAPACITY)) {
+    problems.capacity = `Enter 1 to ${MAX_CAPACITY}.`;
   }
   if (!(vestingDuration > 0 && vestingDuration <= 366 * DAY)) {
     problems.vestingDays = "Enter more than 0, and 365 at most.";
@@ -156,6 +166,7 @@ function read(form: Form) {
     deadline,
     settleDelay,
     vestingDuration,
+    capacity,
     name,
     details,
     problems,
@@ -163,10 +174,10 @@ function read(form: Form) {
 }
 
 const FIELDS: FieldId[][] = [
-  ["name", "host", "description", "link"],
+  ["name", "host", "description", "link", "image"],
   ["where"],
   ["start", "end", "deadline"],
-  ["deposit", "price", "capacity", "settleHours", "vestingDays"],
+  ["deposit", "price", "capacity", "vestingDays"],
   [],
 ];
 
@@ -232,6 +243,7 @@ export function CreatePage() {
           claimDeadline: event.deadline,
           settleDelay: event.settleDelay,
           vestingDuration: event.vestingDuration,
+          capacity: event.capacity,
           scannerKey: key.publicKey,
           details: event.details,
         });
@@ -249,7 +261,7 @@ export function CreatePage() {
     }
   };
 
-  const field = (id: Exclude<FieldId, "cover" | "where">, label: string, more: Partial<Parameters<typeof Field>[0]> = {}) => (
+  const field = (id: Exclude<FieldId, "cover" | "where" | "badgeImage">, label: string, more: Partial<Parameters<typeof Field>[0]> = {}) => (
     <Field
       id={id}
       label={label}
@@ -306,6 +318,17 @@ export function CreatePage() {
                 input: { placeholder: "https://", inputMode: "url" },
                 guard: webAddress(DETAILS_LIMITS.link),
               })}
+              <ImageFields
+                image={field("image", "Picture of the event (link)", {
+                  optional: true,
+                  input: { placeholder: "https://", inputMode: "url" },
+                  guard: webAddress(DETAILS_LIMITS.image),
+                  hint: "Put the picture online, then paste its link. Without one, guests see a cover color.",
+                })}
+                badgeImage={form.badgeImage}
+                setBadgeImage={(on) => set("badgeImage", on)}
+                hasImage={form.image.trim() !== ""}
+              />
               <fieldset className="swatches">
                 <legend>Cover color</legend>
                 {COVERS.map((name, n) => (
@@ -350,10 +373,10 @@ export function CreatePage() {
               {form.closes === "custom" && field("deadline", "Closing time", { input: when })}
               <div className="notice">
                 <p>
-                  Check-in opens when the event starts. From then on, you can’t cancel it. Anyone who
-                  hasn’t checked in by{" "}
+                  Check-in opens when the event starts. Anyone who hasn’t checked in by{" "}
                   <strong>{Number.isFinite(event.deadline) ? moment(event.deadline) : "closing time"}</strong>{" "}
-                  loses their deposit.
+                  loses their {form.kind === "paid" ? "ticket" : "deposit"}. You’re paid a day later at
+                  the earliest, if at least 60% of guests checked in and nobody reported a problem.
                 </p>
               </div>
             </>
@@ -368,10 +391,10 @@ export function CreatePage() {
                 onChange={(kind) => set("kind", kind)}
                 options={[
                   { value: "free", title: "Free", text: "Guests leave a deposit and get it all back when they come." },
-                  { value: "paid", title: "Paid", text: "Guests buy a ticket, and leave a deposit too." },
+                  { value: "paid", title: "Paid", text: "Guests buy a ticket. If they don’t come, they lose it." },
                 ]}
               />
-              <div className="field">
+              {form.kind === "free" && <div className="field">
                 {field("deposit", "Deposit per guest", {
                   input: amount,
                   guard: decimal(),
@@ -390,14 +413,13 @@ export function CreatePage() {
                     </button>
                   ))}
                 </div>
-              </div>
+              </div>}
               {form.kind === "paid" &&
-                field("price", "Ticket price", { input: amount, guard: decimal(), unit: "ADA", hint: "Yours, after the event." })}
+                field("price", "Ticket price", { input: amount, guard: decimal(), unit: "ADA", hint: "Yours, once the event is confirmed." })}
               {field("capacity", "Guest limit", {
-                optional: true,
-                input: { inputMode: "numeric", placeholder: "No limit" },
+                input: { inputMode: "numeric" },
                 guard: wholeNumber(),
-                hint: "Reservations stop when it’s reached, or when the event starts.",
+                hint: `Up to ${MAX_CAPACITY}. One seat per wallet. Registration stops when it’s full, or when check-in closes.`,
               })}
               <Choice
                 legend="Who can find it?"
@@ -422,16 +444,13 @@ export function CreatePage() {
                 </p>
               )}
               {form.kind === "paid" && (
-                <details open={tried && Boolean(problems.settleHours || problems.vestingDays)}>
+                <details open={tried && Boolean(problems.vestingDays)}>
                   <summary>When you’re paid</summary>
                   <p className="quiet">
                     Waiting protects your guests, and they see this before they buy. Most organizers
                     can leave it as it is.
                   </p>
-                  <div className="pair">
-                    {field("settleHours", "Wait after the event", { input: amount, guard: decimal(2, 4), unit: "hours" })}
-                    {field("vestingDays", "Then pay out over", { input: amount, guard: decimal(2, 3), unit: "days" })}
-                  </div>
+                  {field("vestingDays", "Pay out over", { input: amount, guard: decimal(2, 3), unit: "days" })}
                 </details>
               )}
             </>
@@ -440,7 +459,7 @@ export function CreatePage() {
           {step === 4 && (
             <>
               <h2>Check it over</h2>
-              <p>The date, deposit and price can’t be changed after you publish.</p>
+              <p>The date, price and guest limit can’t be changed after you publish.</p>
               <dl>
                 {(
                   [
@@ -449,8 +468,8 @@ export function CreatePage() {
                     ["When", Number.isFinite(event.end) ? span(event.start, event.end) : "", 2],
                     ["Check-in closes", Number.isFinite(event.deadline) ? moment(event.deadline) : "", 2],
                     ["Ticket", event.isPaid ? ada(event.price) : "Free", 3],
-                    ["Deposit", ada(event.deposit), 3],
-                    ["Guest limit", event.details.capacity?.toLocaleString() ?? "None", 3],
+                    ...(event.isPaid ? [] : [["Deposit", ada(event.deposit), 3]]),
+                    ["Guest limit", Number.isFinite(event.capacity) ? event.capacity.toLocaleString() : "", 3],
                     ["Visibility", form.visibility === "unlisted" ? "Unlisted" : "Public", 3],
                   ] as [string, string, number][]
                 ).map(([name, value, at]) => (
@@ -466,13 +485,20 @@ export function CreatePage() {
               <h3>What you earn</h3>
               <p>
                 {event.isPaid
-                  ? `Ticket money and missed deposits, less a ${percent(DEFAULT_TERMS.revenueFeeBps)} fee. You can start the payout ${event.settleDelay > 0 ? `${duration(event.settleDelay)} after the event` : "once the event ends"}, and it arrives over ${duration(event.vestingDuration)}.`
+                  ? `Ticket money, less a ${percent(DEFAULT_TERMS.revenueFeeBps)} fee, paid out over ${duration(event.vestingDuration)}.`
                   : `The deposits of people who don’t come, less a ${percent(DEFAULT_TERMS.forfeitFeeBps)} fee.`}
+              </p>
+              <h3>No proof, no money</h3>
+              <p>
+                The money waits until a day after check-in closes, so guests can report a problem.
+                Then you’re paid if at least 60% of guests checked in and nobody reported one.
+                Otherwise the SeatLock admin looks at what you show and decides. With no decision in
+                a week, guests get their money back.
               </p>
               <h3>If your plans change</h3>
               <p>
-                Cancel it here before it starts. That is the only way your guests get their money
-                back: telling them isn’t enough, and once it starts it’s too late.
+                Cancel it here, any time until it’s confirmed. That is the only way your guests get
+                their money back: telling them isn’t enough.
               </p>
               <h3>What publishing costs</h3>
               <p>
@@ -498,7 +524,7 @@ export function CreatePage() {
           <p className="quiet">How guests will see it</p>
           <div className="card event-card" aria-hidden="true">
             <div className="card-cover">
-              <Cover seed={event.name || "seatlock"} color={form.cover} />
+              <Cover seed={event.name || "seatlock"} color={form.cover} image={event.details.image} />
             </div>
             <div className="card-body">
               <p className="when">
@@ -514,7 +540,7 @@ export function CreatePage() {
               <p className="card-foot">
                 <span>
                   <strong>{event.isPaid ? `${ada(event.price)} ticket` : "Free"}</strong>
-                  <span className="quiet">{ada(event.deposit)} deposit</span>
+                  {!event.isPaid && <span className="quiet">{ada(event.deposit)} deposit</span>}
                 </span>
               </p>
             </div>
