@@ -10,6 +10,7 @@ import {
   type Data,
   deserializeAddress,
   guard,
+  KoiosProvider,
   minCoin,
   mConStr0,
   metadata,
@@ -24,6 +25,7 @@ import {
   type UTxO,
   validity,
   type ValueInput,
+  YaciProvider,
 } from "@meshsdk/core";
 
 import { badgeName, DOOR_CODE_LIFE_MS, verifyApproval } from "./approval.js";
@@ -48,6 +50,9 @@ import {
   detailsToMetadata,
   type EventDetails,
   fetchMetadata,
+  leaveFromMetadata,
+  leaveToMetadata,
+  reasonProblem,
 } from "./details.js";
 import {
   EVENT_TOKEN_NAME,
@@ -75,6 +80,7 @@ import {
   reviewEnd,
   share,
   termsProblems,
+  unregisterEnd,
 } from "./terms.js";
 import type {
   Approval,
@@ -726,6 +732,10 @@ export class SeatLock {
     if (now >= record.claimDeadline) throw new Error("Check-in for this event has closed.");
     if (record.guests.includes(keyHash)) throw new Error("This wallet already has a seat.");
     if (record.guests.length >= record.capacity) throw new Error("This event is full.");
+    // A seat given up and not refunded yet would count again: refund it first.
+    if ((await this.listSeats(event)).some((seat) => seat.attendeeKeyHash === keyHash)) {
+      throw new Error("Your earlier seat at this event is waiting to be refunded. Get it back first.");
+    }
     return this.builder.build(
       [
         this.spendRecord(event, eventRedeemer.register(keyHash)),
@@ -740,6 +750,54 @@ export class SeatLock {
       ],
       { payer: wallet },
     );
+  }
+
+  /**
+   * Give up your seat, at least 24 hours before the event, saying why. The
+   * reason is public for good. The seat is then refunded in full with
+   * `refund`: anyone can send that.
+   */
+  async unregister(event: SeatLockEvent, reason: string): Promise<BuiltTx> {
+    const { wallet, keyHash } = await this.payer();
+    const { record } = event;
+    this.checkActive(event);
+    if (!record.guests.includes(keyHash)) throw new Error("This wallet has no seat at this event.");
+    const problem = reasonProblem(reason);
+    if (problem) throw new Error(problem);
+    const until = unregisterEnd(record);
+    const now = await this.now();
+    if (now >= until) {
+      throw new Error("It is too late to give up your seat: that closes 24 hours before the event.");
+    }
+    const drop = (keys: string[]) => keys.filter((key) => key !== keyHash);
+    return this.builder.build(
+      [
+        this.spendRecord(event, eventRedeemer.unregister(keyHash)),
+        await this.recordOutput(event, {
+          ...record,
+          guests: drop(record.guests),
+          reports: drop(record.reports),
+        }),
+        guard.pubKey({ keyHash }),
+        // The validator wants the range to end before the notice; `until` is exclusive.
+        validity({ until: Math.min(until - 1, now + TTL_MS) }),
+        metadata({ metadataLabel: DETAILS_LABEL, value: leaveToMetadata(event.eventId, reason) }),
+      ],
+      { payer: wallet },
+    );
+  }
+
+  /**
+   * Why guests gave up their seats, newest first, from the latest
+   * transactions at the event script. Public: each guest wrote theirs knowing it.
+   */
+  async listLeaving(event: SeatLockEvent, latest = 200): Promise<{ txHash: string; reason: string }[]> {
+    const hashes = await recentTxs(this.provider, this.eventAddress, latest);
+    const found = await fetchMetadata(this.provider, hashes);
+    return hashes.flatMap((txHash) => {
+      const reason = leaveFromMetadata(event.eventId, found.get(txHash));
+      return reason ? [{ txHash, reason }] : [];
+    });
   }
 
   /**
@@ -1035,4 +1093,20 @@ export class SeatLock {
     const least = minCoin(part(lovelace), params);
     return part(lovelace > least ? lovelace : least);
   }
+}
+
+/** The hashes of an address's latest transactions, newest first. */
+async function recentTxs(provider: ChainProvider, address: string, count: number): Promise<string[]> {
+  if (provider instanceof KoiosProvider) {
+    const rows = await provider.post(`address_txs?order=block_height.desc&limit=${count}`, {
+      _addresses: [address],
+    });
+    return Array.isArray(rows) ? rows.map((row: { tx_hash: string }) => row.tx_hash) : [];
+  }
+  // Blockfrost counts pages from 1; Yaci Store, which speaks its language, from 0.
+  const page = provider instanceof YaciProvider ? 0 : 1;
+  const rows = await provider.get(
+    `addresses/${address}/transactions?page=${page}&count=${Math.min(count, 100)}&order=desc`,
+  );
+  return Array.isArray(rows) ? rows.map((row: { tx_hash: string }) => row.tx_hash) : [];
 }

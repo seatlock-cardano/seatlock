@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  REASON_LIMIT,
+  reasonProblem,
+  leaveFromMetadata,
+  leaveToMetadata,
   detailsFromMetadata,
   detailsProblems,
   detailsToMetadata,
@@ -94,5 +98,20 @@ describe("event details", () => {
     expect(detailsProblems({ location: { lat: NaN, lon: 0 } })).toHaveLength(1);
     expect(detailsProblems({ image: "javascript:alert(1)" })).toHaveLength(1);
     expect(detailsProblems({ image: `https://example.com/${"x".repeat(300)}` })).toHaveLength(1);
+  });
+
+  it("carry a guest's reason for leaving, and nothing hidden", () => {
+    const reason = "I can’t make it 🙏 — family\u200b emergency.".repeat(3);
+    const trip = (r: string) =>
+      leaveFromMetadata(eventId, JSON.parse(JSON.stringify(leaveToMetadata(eventId, r))));
+    // The hidden space becomes a plain one.
+    expect(trip(reason)).toBe(reason.replaceAll("\u200b", " ").replace(/\s+/g, " ").trim());
+    expect(trip(" Plans\nchanged ")).toBe("Plans changed");
+    // Another event's reason, or details, are not one.
+    expect(leaveFromMetadata("cd".repeat(28), leaveToMetadata(eventId, "x"))).toBeUndefined();
+    expect(leaveFromMetadata(eventId, detailsToMetadata(eventId, { host: "x" }))).toBeUndefined();
+    expect(reasonProblem("  ")).toMatch(/Say why/);
+    expect(reasonProblem("é".repeat(REASON_LIMIT))).toMatch(/too long/);
+    expect(reasonProblem("Plans changed")).toBeNull();
   });
 });

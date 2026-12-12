@@ -15,8 +15,8 @@ use seatlock/fixtures.{
 }
 use seatlock/types.{
   Active, Cancel, Cancelled, Confirm, Confirmed, Decide, EventDatum,
-  EventRedeemer, InfoDatum, Periods, Register, Report, SeatDatum, UpdateDetails,
-  UpdateScanner,
+  EventRedeemer, InfoDatum, Periods, Register, Report, SeatDatum, Unregister,
+  UpdateDetails, UpdateScanner,
 }
 use seatlock/validity
 
@@ -123,6 +123,19 @@ fn spend_record(
         EventDatum { ..record, status: Confirmed }
       } else {
         EventDatum { ..record, status: Cancelled }
+      }
+    }
+    Unregister { guest } -> {
+      expect and {
+          signed(guest),
+          list.has(record.guests, guest),
+          last() < event_record.unregister_end(record),
+        }
+      // A report from someone who is no longer a guest no longer counts.
+      EventDatum {
+        ..record,
+        guests: list.delete(record.guests, guest),
+        reports: list.delete(record.reports, guest),
       }
     }
     UpdateDetails -> fail
@@ -1111,4 +1124,97 @@ test fail_update_details_changes_owner() fail {
 
 test fail_update_details_on_record() fail {
   run(free_event(), UpdateDetails, update_tx(free_event(), free_event()))
+}
+
+// ---------------------------------------------------------------- Unregister
+
+/// An event far enough ahead that its guests can still leave.
+fn later() -> EventDatum {
+  EventDatum {
+    ..with_guests(free_event(), [stranger_key, attendee_key]),
+    event_start: 200_000_000,
+    event_end: 201_000_000,
+    claim_deadline: 202_000_000,
+  }
+}
+
+fn left(record: EventDatum) -> EventDatum {
+  EventDatum { ..record, guests: [stranger_key], reports: [] }
+}
+
+fn unregister_tx(before: EventDatum, after: EventDatum) -> Transaction {
+  Transaction {
+    ..tx_at(interval.before(event_record.unregister_end(before) - 1)),
+    inputs: [event_input(before)],
+    outputs: [record_output(after)],
+    extra_signatories: [attendee_key],
+  }
+}
+
+fn unregister(before: EventDatum, tx: Transaction) -> Bool {
+  run(before, Unregister(attendee_key), tx)
+}
+
+test unregister_a_day_before() {
+  unregister(later(), unregister_tx(later(), left(later())))
+}
+
+test unregister_drops_their_report() {
+  let before = reported(later(), [attendee_key])
+  unregister(before, unregister_tx(before, left(later())))
+}
+
+test fail_unregister_at_the_notice() fail {
+  unregister(
+    later(),
+    Transaction {
+      ..unregister_tx(later(), left(later())),
+      validity_range: interval.before(event_record.unregister_end(later())),
+    },
+  )
+}
+
+test fail_unregister_without_end() fail {
+  unregister(
+    later(),
+    Transaction {
+      ..unregister_tx(later(), left(later())),
+      validity_range: interval.everything,
+    },
+  )
+}
+
+test fail_unregister_unsigned() fail {
+  unregister(
+    later(),
+    Transaction {
+      ..unregister_tx(later(), left(later())),
+      extra_signatories: [organizer_key],
+    },
+  )
+}
+
+test fail_unregister_someone_else() fail {
+  run(
+    later(),
+    Unregister(stranger_key),
+    Transaction {
+      ..unregister_tx(later(), EventDatum { ..later(), guests: [attendee_key] }),
+      extra_signatories: [attendee_key],
+    },
+  )
+}
+
+test fail_unregister_not_a_guest() fail {
+  let before = with_guests(later(), [stranger_key])
+  unregister(before, unregister_tx(before, before))
+}
+
+test fail_unregister_keeping_the_guest() fail {
+  unregister(later(), unregister_tx(later(), later()))
+}
+
+test fail_unregister_cancelled() fail {
+  let before = with_status(later(), Cancelled)
+  unregister(before, unregister_tx(before, left(before)))
 }

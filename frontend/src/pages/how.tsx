@@ -12,7 +12,7 @@ const QUESTIONS: [string, string][] = [
   ],
   [
     "Can I change my mind?",
-    "Not yet. Once you reserve, you get your money back by coming (at free events), or if the event is cancelled or never confirmed. Cancelling a reservation is on our list.",
+    "Yes, until a day before the event. Give up your seat from your ticket, and say why: you get everything back, and the host can offer the seat to someone else. Your reason is public on Cardano, so keep it short and nothing private.",
   ],
   [
     "What does SeatLock charge?",
@@ -46,7 +46,6 @@ const QUESTIONS: [string, string][] = [
 
 const PLANS: [string, string][] = [
   ["Invite-only events", "Approve each guest before they can reserve, with a waitlist when it’s full."],
-  ["Cancel your reservation", "Get all or part of your deposit back if you tell the organizer in time."],
   ["Reminders and feedback", "An optional email, for a reminder before the event and feedback after."],
   ["Organizer bonds", "An organizer stakes ADA they lose if the event didn’t happen."],
   ["A wider panel of judges", "Several people, not one admin, decide the events that can’t prove themselves."],

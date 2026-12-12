@@ -2,6 +2,9 @@ import {
   type EventDetails,
   isWellFormed,
   MAX_BATCH,
+  REASON_LIMIT,
+  reasonProblem,
+  unregisterEnd,
   type Revenue,
   type Seat,
   type SeatLockEvent,
@@ -11,7 +14,11 @@ import {
 import { Cover, priceLabel, seatsLeft } from "../components/event-card";
 import { PinMap } from "../components/map";
 import { Copy, Empty, Icon, Pending, Qr, Share, Ticket } from "../components/ui";
+import { useState } from "react";
+
+import { Field } from "../components/form";
 import { useApp, useChain, useNow } from "../lib/app";
+import { text } from "../lib/input";
 import { calendarFile, download, fileName } from "../lib/calendar";
 import { faucetUrl } from "../lib/chain";
 import { type EventView, loadEvent } from "../lib/data";
@@ -387,9 +394,17 @@ function Policy({ event }: { event: SeatLockEvent }) {
             The host is paid only after check-in closes and{" "}
             {duration(reviewEnd(record) - record.claimDeadline)} more pass, if no guest reported a
             problem and at least 60% of guests checked in
-            {record.guests.length > 0 && ` (${needed} of ${record.guests.length} now)`}. Otherwise
+            {record.guests.length > 0 &&
+              ` (${needed} of the ${plural(record.guests.length, "guest")} registered now)`}. Otherwise
             the SeatLock admin decides. If nobody decides by {moment(decisionEnd(record))}, everyone
             gets their money back.
+          </dd>
+        </div>
+        <div>
+          <dt>If you can’t come</dt>
+          <dd>
+            Give up your seat until {moment(unregisterEnd(record))}, a day before the event, and say
+            why. You get everything back.
           </dd>
         </div>
         <div>
@@ -446,6 +461,9 @@ export function MySeat({ event, details, seat, linked }: MySeatProps) {
   const isValid = isWellFormed(seat, record);
   const money = moneyOf(record, now);
   const canEnter = isValid && (phase === "open" || phase === "checkin");
+  // Not on the guest list any more: they gave the seat up.
+  const hasLeft = seat.attendeeKeyHash !== null && !record.guests.includes(seat.attendeeKeyHash);
+  const canLeave = isValid && record.status === "active" && now < unregisterEnd(record);
   const url = link(href.ticket(event.eventId, seat.ref));
   return (
     <div className="my-seat">
@@ -457,7 +475,9 @@ export function MySeat({ event, details, seat, linked }: MySeatProps) {
         <p>{span(record.eventStart, record.eventEnd)}</p>
         {placeOf(details) && <p>{placeOf(details)}</p>}
         <p className="quiet">
-          {!isValid
+          {hasLeft
+            ? "You gave up this seat. Get your money back below."
+            : !isValid
             ? "This seat holds the wrong amount, so it can’t be used. You can get it refunded."
             : money === "refunding"
               ? "This event won’t pay its host. Get your money back below."
@@ -479,6 +499,86 @@ export function MySeat({ event, details, seat, linked }: MySeatProps) {
         )}
       </Ticket>
       {(!isValid || (money === "refunding" && linked)) && <Refund event={event} seats={[seat]} />}
+      {canLeave && <Leave event={event} seat={seat} />}
+    </div>
+  );
+}
+
+const REASONS = ["I can’t make it on that day.", "My plans changed.", "I’m unwell."];
+
+/** Give up a seat, a day or more ahead, saying why. Then take the money back. */
+function Leave({ event, seat }: { event: SeatLockEvent; seat: Seat }) {
+  const { run } = useApp();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [tried, setTried] = useState(false);
+  const { record } = event;
+  const problem = reasonProblem(reason);
+  if (!open) {
+    return (
+      <div className="leave">
+        <button type="button" className="text" onClick={() => setOpen(true)}>
+          Can’t come? Give up your seat
+        </button>
+        <span className="quiet">Until {moment(unregisterEnd(record))}. You get it all back.</span>
+      </div>
+    );
+  }
+  const leave = async () => {
+    setTried(true);
+    if (problem) return;
+    const left = await run(
+      "Giving up your seat",
+      (chain, { api }) => chain.seatlockFor(api).unregister(event, reason),
+      null,
+    );
+    if (!left) return;
+    // The seat is no longer on the list, so the contract refunds it.
+    await run(
+      "Taking your money back",
+      async (chain, { api }) => {
+        const seatlock = chain.seatlockFor(api);
+        const now = await seatlock.getEvent(event.eventId);
+        if (now === null) throw new Error("The event can’t be found right now. Try again from your tickets.");
+        return seatlock.refund(now, [seat]);
+      },
+      "Your seat is given up, and your money is back in your wallet.",
+    );
+  };
+  return (
+    <div className="panel leave-form">
+      <h3>Give up your seat</h3>
+      <p>
+        You get {ada(record.deposit + record.ticketPrice)} back, and the host can give your seat to
+        someone else. Your wallet asks you to approve twice: once to leave, once for the refund.
+      </p>
+      <div className="chips">
+        {REASONS.map((preset) => (
+          <button key={preset} type="button" aria-pressed={reason === preset} onClick={() => setReason(preset)}>
+            {preset}
+          </button>
+        ))}
+      </div>
+      <Field
+        id="leave-reason"
+        label="Why can’t you come?"
+        value={reason}
+        onChange={setReason}
+        rows={3}
+        guard={text(REASON_LIMIT)}
+        limit={REASON_LIMIT}
+        problem={problem ?? undefined}
+        tried={tried}
+        hint="The host reads it. It is public on Cardano for good: don’t write anything private."
+      />
+      <div className="buttons">
+        <button type="button" className="primary" onClick={leave}>
+          Give up my seat
+        </button>
+        <button type="button" onClick={() => setOpen(false)}>
+          Keep it
+        </button>
+      </div>
     </div>
   );
 }

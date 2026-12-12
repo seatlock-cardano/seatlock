@@ -140,6 +140,7 @@ describe.runIf(bundledBlueprint !== null)("data matches the blueprint", () => {
       ["Confirm"],
       ["Decide", "approve"],
       ["UpdateDetails"],
+      ["Unregister", "guest"],
     ]);
   });
 

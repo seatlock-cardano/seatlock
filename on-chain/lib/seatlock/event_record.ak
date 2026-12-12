@@ -36,6 +36,10 @@ pub const attendance_bps = 6_000
 /// that is still not confirmed refunds everyone.
 pub const public_periods = Periods { review: 86_400_000, decision: 604_800_000 }
 
+/// How long before the event a guest must give up their seat: a day, so the
+/// organizer can still offer it to someone else.
+pub const unregister_notice = 86_400_000
+
 pub fn has_event_nft(value: Assets, event_id: PolicyId) -> Bool {
   assets.quantity_of(value, event_id, token_name) == 1
 }
@@ -103,6 +107,11 @@ pub fn review_end(event: EventDatum, periods: Periods) -> Time {
 /// `Active` refunds everyone.
 pub fn decision_end(event: EventDatum, periods: Periods) -> Time {
   review_end(event, periods) + periods.decision
+}
+
+/// The last moment a guest can give up their seat. Before it, not at it.
+pub fn unregister_end(event: EventDatum) -> Time {
+  event.event_start - unregister_notice
 }
 
 // --------------------------------------------------------------------- Badges

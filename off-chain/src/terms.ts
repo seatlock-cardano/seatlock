@@ -18,6 +18,12 @@ export const MIN_LOVELACE = 2_000_000n;
 /** The most guests an event can take, so that confirming it fits in one transaction. */
 export const MAX_CAPACITY = 60;
 
+/** How long before the event a guest must give up their seat, if they do. */
+export const UNREGISTER_NOTICE_MS = 24 * 60 * 60_000;
+
+/** The last moment a guest can give up their seat (before it, not at it). */
+export const unregisterEnd = (terms: { eventStart: number }) => terms.eventStart - UNREGISTER_NOTICE_MS;
+
 /** The share of registered guests who must check in for an event to confirm itself. */
 export const ATTENDANCE_BPS = 6_000;
 
