@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 
 import { type BuiltTx, deserializeAddress } from "@meshsdk/core";
 
-import { newScannerKey, signApproval } from "./approval.js";
+import { newScannerKey, signApproval, signDoorCode } from "./approval.js";
 import { hasBundledBlueprint } from "./blueprint.js";
 import {
   type KnownProvider,
@@ -23,6 +23,7 @@ import {
 import { formatOutRef } from "./scripts.js";
 import { isWellFormed, MAX_BATCH, type SeatLock } from "./seatlock.js";
 import { launchSettings } from "./settings.js";
+import { attendanceNeeded } from "./terms.js";
 import type { Seat, SeatLockEvent } from "./types.js";
 
 const USAGE = `SeatLock commands:
@@ -33,26 +34,33 @@ const USAGE = `SeatLock commands:
 
 Organizer:
   scanner-key                             Make a key pair for the door scanners
-  create --name <name> --deposit <ada> --start <time> --end <time> --deadline <time>
-         --scanner <public key> [--price <ada>]
+  create --name <name> --start <time> --end <time> --deadline <time>
+         --scanner <public key> (--deposit <ada> | --price <ada>) [--capacity <n>]
                                           Create an event; prints its id
   events                                  List every event
-  event <event>                           Show an event and its seats
+  event <event>                           Show an event, its guests and seats
   set-scanner <event> <public key>        Replace the scanner key
-  cancel <event>                          Cancel an event before it starts
-  sweep <event>                           Forfeit no-shows, after check-in closes
+  cancel <event>                          Cancel an event until it is confirmed
+  sweep <event>                           Forfeit no-shows, once confirmed
   settle <event>                          Pay out ticket revenue, into vesting
   payouts                                 Show what is vesting to you
   claim-payout <payout>                   Withdraw what has vested
 
-Attendee:
-  register <event>                        Lock a seat
-  claim <event> <seat> <signature> [--no-badge]
-                                          Check in
-  refund <event>                          Refund every seat of a cancelled event
+Anyone:
+  confirm <event>                         Confirm an event 60% of guests attended
+  refund <event>                          Refund what a cancelled or unconfirmed event holds
 
-Door scanner:
-  approve <event> <seat> [--no-badge]     Sign a check-in (needs SCANNER_KEY)
+Attendee:
+  register <event>                        Lock a seat (one per wallet)
+  claim <event> <seat> <signature>        Check in with the door's approval
+  report <event>                          Report a problem with an event
+
+Door scanner (needs SCANNER_KEY):
+  approve <event> <seat>                  Sign a check-in for one seat
+  door-code <event>                       Sign a door code for now: <time>:<signature>
+
+Admin:
+  decide <event> approve|reject           Decide an event that could not confirm itself
 
 <event> is an event id. <seat> and <payout> look like
 <transaction hash>#<output index>.
@@ -158,7 +166,9 @@ async function deploy(feeAddress?: string): Promise<void> {
   }
   const { built, deployment } = await launchSettings({ ...connection, applyDelay: 0 });
   await send(built, { provider: connection.provider, address });
-  saveDeployment({ settings: deployment, feeAddress: feeAddress ?? address }, path);
+  // A devnet cannot wait 24 hours: it gets a minute to report, then two to decide.
+  const periods = env.provider.kind === "yaci" ? { reviewMs: 60_000, decisionMs: 120_000 } : undefined;
+  saveDeployment({ settings: deployment, feeAddress: feeAddress ?? address, periods }, path);
   console.log(`Deployed. Saved to ${path}.\n`);
   await status();
 }
@@ -201,9 +211,17 @@ async function showEvent(eventId: string): Promise<void> {
   console.log(`Starts        ${time(record.eventStart)}`);
   console.log(`Ends          ${time(record.eventEnd)}`);
   console.log(`Check-in ends ${time(record.claimDeadline)}`);
+  console.log(`Reports until ${time(seatlock.reviewEnd(record))}`);
+  console.log(`Confirm by    ${time(seatlock.decisionEnd(record))}`);
   console.log(`Settles from  ${time(record.eventEnd + record.settleDelay)}`);
   console.log(`Vests over    ${record.vestingDuration / 3_600_000} hours`);
   console.log(`Revenue       ${ada(revenue.reduce((sum, r) => sum + r.lovelace, 0n))}`);
+  const attended = await seatlock.listAttendance(event);
+  console.log(
+    `Guests        ${record.guests.length} of ${record.capacity}; ` +
+      `${attended.length} hold their badge, ${attendanceNeeded(record.guests.length)} needed`,
+  );
+  console.log(`Reports       ${record.reports.length}`);
   console.log(`Seats         ${seats.length}`);
   for (const seat of seats) {
     const note = isWellFormed(seat, record) ? "" : "  (wrong amount: refund only)";
@@ -225,13 +243,13 @@ async function main(): Promise<void> {
     options: {
       "fee-address": { type: "string" },
       name: { type: "string" },
-      deposit: { type: "string" },
+      deposit: { type: "string", default: "0" },
+      capacity: { type: "string", default: "60" },
       price: { type: "string", default: "0" },
       start: { type: "string" },
       end: { type: "string" },
       deadline: { type: "string" },
       scanner: { type: "string" },
-      "no-badge": { type: "boolean", default: false },
       help: { type: "boolean", default: false },
     },
   });
@@ -281,6 +299,7 @@ async function main(): Promise<void> {
         eventEnd: parseTime(values.end, "end"),
         claimDeadline: parseTime(values.deadline, "deadline"),
         scannerKey: values.scanner ?? "",
+        capacity: Number(values.capacity),
       };
       const session = await open();
       const { built, eventId } = await session.seatlock.createEvent(terms);
@@ -311,16 +330,54 @@ async function main(): Promise<void> {
         attendeeKeyHash: seat.attendeeKeyHash,
         seat: seat.ref,
       };
-      console.log(signApproval(key, subject, !values["no-badge"]).signature);
+      console.log(signApproval(key, subject).signature);
+      return;
+    }
+    case "door-code": {
+      const { seatlock } = await open(); // loads .env.local
+      const key = (process.env.SCANNER_KEY ?? "").trim();
+      if (!key) throw new Error("Set SCANNER_KEY to the scanner's secret key.");
+      const event = await getEvent(seatlock, arg(0));
+      // A little in the past, so that no node sees it as not yet valid.
+      const at = Math.floor((await seatlock.now()) / 1000) * 1000 - 30_000;
+      console.log(`${at}:${signDoorCode(key, event.eventId, at).signature}`);
       return;
     }
     case "claim": {
       const session = await open();
       const event = await getEvent(session.seatlock, arg(0));
       const seat = await getSeat(session.seatlock, event, arg(1));
-      const approval = { signature: arg(2), mintBadge: !values["no-badge"] };
+      const door = /^(\d+):([0-9a-f]{128})$/.exec(arg(2));
+      const approval = door
+        ? { kind: "door" as const, time: Number(door[1]), signature: door[2]! }
+        : { kind: "seat" as const, signature: arg(2) };
       await send(await session.seatlock.claim(event, seat, approval), session);
-      console.log("Checked in. The deposit is back with the attendee.");
+      console.log("Checked in. The deposit and the badge are with the attendee.");
+      return;
+    }
+    case "report": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      await send(await session.seatlock.report(event), session);
+      console.log("Reported. The SeatLock admin now decides this event.");
+      return;
+    }
+    case "confirm": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      await send(await session.seatlock.confirm(event), session);
+      console.log("Confirmed. The organizer can now be paid.");
+      return;
+    }
+    case "decide": {
+      const session = await open();
+      const event = await getEvent(session.seatlock, arg(0));
+      const verdict = arg(1);
+      if (verdict !== "approve" && verdict !== "reject") {
+        throw new Error('Say "approve" or "reject".');
+      }
+      await send(await session.seatlock.decide(event, verdict === "approve"), session);
+      console.log(verdict === "approve" ? "Approved." : "Rejected: everyone can be refunded.");
       return;
     }
     case "set-scanner": {
@@ -350,11 +407,21 @@ async function main(): Promise<void> {
     case "refund": {
       const session = await open();
       const event = await getEvent(session.seatlock, arg(0));
-      const cancelled = event.record.status === "cancelled";
+      const refundable = session.seatlock.isRefundable(event.record, await session.seatlock.now());
       const seats = (await session.seatlock.listSeats(event)).filter(
-        (s) => cancelled || !isWellFormed(s, event.record),
+        (s) => refundable || !isWellFormed(s, event.record),
       );
-      await send(await session.seatlock.refund(event, firstBatch(seats, "seats")), session);
+      const revenue = refundable ? await session.seatlock.listRevenue(event) : [];
+      const batch = firstBatch([...seats, ...revenue], "seats and ticket payments");
+      const chosen = new Set(batch);
+      await send(
+        await session.seatlock.refund(
+          event,
+          seats.filter((s) => chosen.has(s)),
+          revenue.filter((r) => chosen.has(r)),
+        ),
+        session,
+      );
       console.log("Refunded.");
       return;
     }

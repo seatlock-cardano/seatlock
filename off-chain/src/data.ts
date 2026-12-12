@@ -11,6 +11,7 @@ import {
   mConStr1,
   mConStr2,
   mConStr3,
+  mConStr,
   type PubKeyAddress,
   serializeAddressObj,
 } from "@meshsdk/core";
@@ -31,6 +32,8 @@ export function outRefToData(ref: OutRef): Data {
   return mConStr0([ref.txHash, ref.outputIndex]);
 }
 
+const STATUS = ["active", "cancelled", "confirmed"] as const;
+
 export function eventToData(record: EventRecord): Data {
   return mConStr0([
     outRefToData(record.seed),
@@ -47,25 +50,44 @@ export function eventToData(record: EventRecord): Data {
     record.revenueFeeBps,
     record.settleDelay,
     record.vestingDuration,
-    record.status === "active" ? mConStr0([]) : mConStr1([]),
+    record.capacity,
+    record.guests,
+    record.reports,
+    mConStr(STATUS.indexOf(record.status), []),
   ]);
+}
+
+/** The datum of an event's details UTxO. */
+export function infoToData(organizer: string): Data {
+  return mConStr0([organizer]);
 }
 
 export function seatToData(eventId: string, attendee: string): Data {
   return mConStr0([eventId, addressToData(attendee)]);
 }
 
-export function revenueToData(eventId: string, seat: OutRef): Data {
-  return mConStr1([eventId, outRefToData(seat)]);
+export function revenueToData(eventId: string, seat: OutRef, attendee: string): Data {
+  return mConStr1([eventId, outRefToData(seat), addressToData(attendee)]);
 }
 
 export const eventRedeemer = {
   updateScanner: (key: string): Data => mConStr0([key]),
   cancel: (): Data => mConStr1([]),
+  register: (guest: string): Data => mConStr2([guest]),
+  report: (guest: string): Data => mConStr3([guest]),
+  confirm: (): Data => mConStr(4, []),
+  decide: (approve: boolean): Data => mConStr(5, [bool(approve)]),
+  updateDetails: (): Data => mConStr(6, []),
 };
 
+function approvalToData(approval: Approval): Data {
+  return approval.kind === "seat"
+    ? mConStr0([approval.signature])
+    : mConStr1([approval.time, approval.signature]);
+}
+
 export const vaultRedeemer = {
-  claim: ({ signature, mintBadge }: Approval): Data => mConStr0([signature, bool(mintBadge)]),
+  claim: (approval: Approval): Data => mConStr0([approvalToData(approval)]),
   sweep: (): Data => mConStr1([]),
   refund: (): Data => mConStr2([]),
   settle: (): Data => mConStr3([]),
@@ -129,10 +151,16 @@ function outRefOf(value: PlutusJson | undefined): OutRef {
   return { txHash: bytesOf(txHash, 32), outputIndex: numberOf(outputIndex) };
 }
 
+function keysOf(value: PlutusJson | undefined): string[] {
+  const list = value?.list;
+  if (list === undefined) throw new Error("Expected a list");
+  return list.map((item) => bytesOf(item, 28));
+}
+
 export function decodeEvent(cbor: string): EventRecord {
-  const f = fieldsOf(deserializeDatum<PlutusJson>(cbor), 0, 15);
-  const status = constrIndex(f[14]);
-  if (status !== 0 && status !== 1) throw new Error("Unknown event status");
+  const f = fieldsOf(deserializeDatum<PlutusJson>(cbor), 0, 18);
+  const status = STATUS[constrIndex(f[17]) ?? -1];
+  if (status === undefined) throw new Error("Unknown event status");
   return {
     seed: outRefOf(f[0]),
     // Not strict: an odd name must not make an event unreadable.
@@ -149,30 +177,47 @@ export function decodeEvent(cbor: string): EventRecord {
     revenueFeeBps: numberOf(f[11]),
     settleDelay: numberOf(f[12]),
     vestingDuration: numberOf(f[13]),
-    status: status === 0 ? "active" : "cancelled",
+    capacity: numberOf(f[14]),
+    guests: keysOf(f[15]),
+    reports: keysOf(f[16]),
+    status,
   };
+}
+
+/** The organizer of a details UTxO. Throws if the datum is not one. */
+export function decodeInfo(cbor: string): string {
+  const [organizer] = fieldsOf(deserializeDatum<PlutusJson>(cbor), 0, 1);
+  return bytesOf(organizer, 28);
 }
 
 export type VaultDatum =
   | { kind: "seat"; eventId: string; attendee: string; attendeeKeyHash: string | null }
-  | { kind: "revenue"; eventId: string; seat: OutRef };
+  | { kind: "revenue"; eventId: string; seat: OutRef; attendee: string };
+
+function addressOf(value: PlutusJson | undefined, networkId: 0 | 1) {
+  const [payment] = fieldsOf(value, 0, 2);
+  const credential = credentialOf(payment);
+  return {
+    address: serializeAddressObj(value as unknown as PubKeyAddress, networkId),
+    keyHash: credential.kind === "key" ? credential.hash : null,
+  };
+}
 
 /** Decode a vault UTxO's datum. Throws if it is neither a seat nor revenue. */
 export function decodeVault(cbor: string, networkId: 0 | 1): VaultDatum {
   const json = deserializeDatum<PlutusJson>(cbor);
   if (constrIndex(json) === 1) {
-    const [eventId, seat] = fieldsOf(json, 1, 2);
-    return { kind: "revenue", eventId: bytesOf(eventId, 28), seat: outRefOf(seat) };
+    const [eventId, seat, attendee] = fieldsOf(json, 1, 3);
+    return {
+      kind: "revenue",
+      eventId: bytesOf(eventId, 28),
+      seat: outRefOf(seat),
+      attendee: addressOf(attendee, networkId).address,
+    };
   }
-  const [eventId, address] = fieldsOf(json, 0, 2);
-  const [payment] = fieldsOf(address, 0, 2);
-  const credential = credentialOf(payment);
-  return {
-    kind: "seat",
-    eventId: bytesOf(eventId, 28),
-    attendee: serializeAddressObj(address as unknown as PubKeyAddress, networkId),
-    attendeeKeyHash: credential.kind === "key" ? credential.hash : null,
-  };
+  const [eventId, attendee] = fieldsOf(json, 0, 2);
+  const { address, keyHash } = addressOf(attendee, networkId);
+  return { kind: "seat", eventId: bytesOf(eventId, 28), attendee: address, attendeeKeyHash: keyHash };
 }
 
 /** Decode a contracts-library linear vesting datum. */

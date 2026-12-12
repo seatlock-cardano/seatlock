@@ -33,16 +33,28 @@ export type EventDetails = {
   location?: EventLocation;
   /** A web page, starting with https:// or http://. */
   link?: string;
+  /** A picture of the event: a link to an image, starting with https:// or http://. */
+  image?: string;
+  /** The attendance badges show `image` instead of SeatLock's. */
+  badgeImage?: boolean;
   /** Picks the cover's color. */
   cover?: number;
-  /** Seats the app offers. A guest using other software can go past it. */
+  /** Seats the app offered, before the record held a limit. Use the record's `capacity`. */
   capacity?: number;
   /** Left out of the app's public list. Still public on the chain. */
   unlisted?: boolean;
 };
 
 /** The longest each text can be, in bytes of UTF-8. */
-export const DETAILS_LIMITS = { description: 1500, host: 64, place: 200, city: 64, country: 64, link: 300 };
+export const DETAILS_LIMITS = {
+  description: 1500,
+  host: 64,
+  place: 200,
+  city: 64,
+  country: 64,
+  link: 300,
+  image: 300,
+};
 
 type TextField = keyof typeof DETAILS_LIMITS;
 const TEXT_FIELDS = Object.keys(DETAILS_LIMITS) as TextField[];
@@ -76,6 +88,9 @@ export function detailsProblems(details: EventDetails): string[] {
   if (details.link && cleanLink(details.link) === undefined) {
     problems.push("The link must start with https:// or http://.");
   }
+  if (details.image && cleanLink(details.image) === undefined) {
+    problems.push("The image link must start with https:// or http://.");
+  }
   const { capacity } = details;
   if (capacity !== undefined && !(Number.isSafeInteger(capacity) && capacity > 0)) {
     problems.push("The guest limit must be a whole number above 0.");
@@ -103,6 +118,7 @@ export function detailsToMetadata(eventId: string, details: EventDetails): Metad
   if (details.cover) value.cover = details.cover;
   if (details.capacity) value.capacity = details.capacity;
   if (details.unlisted) value.unlisted = 1;
+  if (details.badgeImage && details.image) value.badge_image = 1;
   if (details.online) value.online = 1;
   if (details.location) {
     const { lat, lon, approximate } = details.location;
@@ -141,8 +157,10 @@ export function detailsFromMetadata(eventId: string, metadata: unknown): EventDe
       .trim();
     if (text && bytesIn(text) <= DETAILS_LIMITS[field]) details[field] = text;
   }
-  if (details.link !== undefined) details.link = cleanLink(details.link);
-  if (details.link === undefined) delete details.link;
+  for (const field of ["link", "image"] as const) {
+    if (details[field] !== undefined) details[field] = cleanLink(details[field]);
+    if (details[field] === undefined) delete details[field];
+  }
   const number = (field: string) => {
     const n = Number(value[field]);
     return Number.isSafeInteger(n) && n > 0 ? n : undefined;
@@ -152,6 +170,7 @@ export function detailsFromMetadata(eventId: string, metadata: unknown): EventDe
   if (cover !== undefined) details.cover = cover;
   if (capacity !== undefined) details.capacity = capacity;
   if (number("unlisted") === 1) details.unlisted = true;
+  if (number("badge_image") === 1 && details.image) details.badgeImage = true;
   if (number("online") === 1) details.online = true;
   const { at } = value;
   if (Array.isArray(at) && at.length === 2 && at.every((n) => n !== null && typeof n !== "object" && Number.isSafeInteger(Number(n)))) {

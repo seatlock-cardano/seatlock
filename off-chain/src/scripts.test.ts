@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "./blueprint.js";
-import { eventIdOf, formatOutRef, parseOutRef, vaultScript } from "./scripts.js";
+import { eventIdOf, eventScript, formatOutRef, parseOutRef, vaultScript } from "./scripts.js";
 import { settingsRefFor } from "./settings.js";
-import { share, termsProblems } from "./terms.js";
+import {
+  attendanceNeeded,
+  decisionEnd,
+  PUBLIC_PERIODS,
+  reviewEnd,
+  share,
+  termsProblems,
+} from "./terms.js";
 import type { EventTerms } from "./types.js";
 
 const SEED = { txHash: "00".repeat(32), outputIndex: 0 };
@@ -16,14 +23,23 @@ const settings = (outputIndex: number) =>
 
 describe.runIf(hasBundledBlueprint())("scripts", () => {
   it("give every event its own id", () => {
-    expect(eventIdOf(SEED)).toMatch(/^[0-9a-f]{56}$/);
-    expect(eventIdOf({ ...SEED, outputIndex: 1 })).not.toBe(eventIdOf(SEED));
+    const events = eventScript("10".repeat(28), "05".repeat(28), PUBLIC_PERIODS).hash;
+    expect(eventIdOf(SEED, events)).toMatch(/^[0-9a-f]{56}$/);
+    expect(eventIdOf({ ...SEED, outputIndex: 1 }, events)).not.toBe(eventIdOf(SEED, events));
+  });
+
+  it("bind the event script to its vault and admin", () => {
+    const events = eventScript("10".repeat(28), "05".repeat(28), PUBLIC_PERIODS).hash;
+    expect(eventScript("11".repeat(28), "05".repeat(28), PUBLIC_PERIODS).hash).not.toBe(events);
+    expect(eventScript("10".repeat(28), "06".repeat(28), PUBLIC_PERIODS).hash).not.toBe(events);
+    const quick = { reviewMs: 60_000, decisionMs: 120_000 };
+    expect(eventScript("10".repeat(28), "05".repeat(28), quick).hash).not.toBe(events);
   });
 
   it("bind the vault to its Settings instance and fee address", () => {
-    const vault = vaultScript(settings(0), FEE_ADDRESS).hash;
-    expect(vaultScript(settings(1), FEE_ADDRESS).hash).not.toBe(vault);
-    expect(vaultScript(settings(0), settings(0).address).hash).not.toBe(vault);
+    const vault = vaultScript(settings(0), FEE_ADDRESS, PUBLIC_PERIODS).hash;
+    expect(vaultScript(settings(1), FEE_ADDRESS, PUBLIC_PERIODS).hash).not.toBe(vault);
+    expect(vaultScript(settings(0), settings(0).address, PUBLIC_PERIODS).hash).not.toBe(vault);
   });
 });
 
@@ -54,10 +70,12 @@ describe("an event's terms", () => {
     revenueFeeBps: 200,
     settleDelay: 0,
     vestingDuration: 1,
+    capacity: 60,
   };
 
   it("are accepted when they follow the rules", () => {
     expect(termsProblems(good)).toEqual([]);
+    expect(termsProblems({ ...good, deposit: 0n, ticketPrice: 2_000_000n })).toEqual([]);
   });
 
   it.each<[string, Partial<EventTerms>]>([
@@ -67,7 +85,12 @@ describe("an event's terms", () => {
     ["name", { name: "x".repeat(65) }],
     ["name", { name: "☕".repeat(22) }], // 66 bytes
     ["deposit", { deposit: 1_999_999n }],
-    ["ticket price", { ticketPrice: 1n }],
+    ["deposit", { deposit: 0n }],
+    ["ticket price", { deposit: 0n, ticketPrice: 1n }],
+    ["no deposit", { deposit: 2_000_000n, ticketPrice: 2_000_000n }],
+    ["guests", { capacity: 0 }],
+    ["guests", { capacity: 61 }],
+    ["guests", { capacity: 1.5 }],
     ["scanner key", { scannerKey: "" }],
     ["organizer", { organizer: "01" }],
     ["beneficiary", { beneficiary: { kind: "key", hash: "" } }],
@@ -81,4 +104,14 @@ describe("an event's terms", () => {
   ])("are refused for a bad %s", (word, change) => {
     expect(termsProblems({ ...good, ...change }).join()).toContain(word);
   });
+});
+
+it("needs 60% of the guests, rounded up", () => {
+  expect([0, 1, 2, 5, 10, 60].map(attendanceNeeded)).toEqual([0, 1, 2, 3, 6, 36]);
+});
+
+it("gives guests 24 hours to report, then the admin 7 days", () => {
+  const close = 1_000_000;
+  expect(reviewEnd({ claimDeadline: close })).toBe(close + 24 * 3_600_000);
+  expect(decisionEnd({ claimDeadline: close })).toBe(close + 8 * 24 * 3_600_000);
 });

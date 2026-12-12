@@ -28,9 +28,10 @@ export function createProvider(config: ProviderConfig): KnownProvider {
   switch (config.kind) {
     case "yaci":
       // The second argument wires up the faucet's admin API.
-      return config.adminUrl
-        ? new YaciProvider(config.url, config.adminUrl)
-        : new YaciProvider(config.url);
+      return countPagesFromZero(
+        config.adminUrl ? new YaciProvider(config.url, config.adminUrl) : new YaciProvider(config.url),
+        config.url,
+      );
     case "blockfrost":
       // A URL selects Mesh's custom-endpoint mode; anything else is a project id.
       return new BlockfrostProvider(config.urlOrKey);
@@ -42,6 +43,26 @@ export function createProvider(config: ProviderConfig): KnownProvider {
       return new KoiosProvider(names[config.network], config.token as string);
     }
   }
+}
+
+/**
+ * Yaci Store counts pages from 0, and Mesh asks it for page 1 first: for an
+ * asset with fewer holders than a page, Mesh finds none. Ask from page 0.
+ */
+function countPagesFromZero(provider: YaciProvider, url: string): YaciProvider {
+  const base = url.endsWith("/") ? url : `${url}/`;
+  provider.fetchAssetAddresses = async (unit) => {
+    const holders: { address: string; quantity: string }[] = [];
+    for (let page = 0; page < 100; page++) {
+      const response = await fetch(`${base}assets/${unit}/addresses?page=${page}`);
+      if (!response.ok) throw new Error(`The indexer answered ${response.status} for ${unit}.`);
+      const found = (await response.json()) as { address: string; quantity: string }[];
+      if (found.length === 0) break;
+      holders.push(...found);
+    }
+    return holders;
+  };
+  return provider;
 }
 
 /**

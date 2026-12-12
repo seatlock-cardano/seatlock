@@ -5,9 +5,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { bundledBlueprint } from "./blueprint.generated.js";
 import {
   decodeEvent,
+  decodeInfo,
   decodeVault,
   decodeVesting,
   eventToData,
+  infoToData,
   revenueToData,
   seatToData,
   tryDecode,
@@ -33,6 +35,9 @@ const RECORD: EventRecord = {
   revenueFeeBps: 200,
   settleDelay: 86_400_000,
   vestingDuration: 604_800_000,
+  capacity: 60,
+  guests: ["05".repeat(28), "06".repeat(28)],
+  reports: ["06".repeat(28)],
   status: "active",
 };
 
@@ -47,7 +52,7 @@ beforeAll(async () => {
 });
 
 describe("datums survive a round trip", () => {
-  it.each(["active", "cancelled"] as const)("an %s event", (status) => {
+  it.each(["active", "cancelled", "confirmed"] as const)("an %s event", (status) => {
     const record = { ...RECORD, status };
     expect(decodeEvent(cbor(eventToData(record)))).toEqual(record);
   });
@@ -68,11 +73,23 @@ describe("datums survive a round trip", () => {
     }
   });
 
+  it("an event nobody has joined yet", () => {
+    const record: EventRecord = { ...RECORD, guests: [], reports: [] };
+    expect(decodeEvent(cbor(eventToData(record)))).toEqual(record);
+  });
+
+  it("an event's details UTxO", () => {
+    expect(decodeInfo(cbor(infoToData("01".repeat(28))))).toBe("01".repeat(28));
+    expect(tryDecode(cbor(eventToData(RECORD)), decodeInfo)).toBeNull();
+    expect(tryDecode(cbor(infoToData("01".repeat(28))), decodeEvent)).toBeNull();
+  });
+
   it("revenue", () => {
-    expect(decodeVault(cbor(revenueToData(EVENT_ID, REF)), 0)).toEqual({
+    expect(decodeVault(cbor(revenueToData(EVENT_ID, REF, baseAddress)), 0)).toEqual({
       kind: "revenue",
       eventId: EVENT_ID,
       seat: REF,
+      attendee: baseAddress,
     });
   });
 
@@ -111,38 +128,32 @@ describe.runIf(bundledBlueprint !== null)("data matches the blueprint", () => {
       .sort((a, b) => a.index - b.index)
       .map((c) => [c.title, ...c.fields.map((f) => f.title)]);
 
+  // The event script takes any datum (a record or a details UTxO), so the
+  // blueprint does not describe EventDatum: the round trips above, and the
+  // on-chain tests, cover it.
   it("events", () => {
-    expect(shape("EventDatum")).toEqual([
-      [
-        "EventDatum",
-        "seed",
-        "name",
-        "organizer",
-        "beneficiary",
-        "scanner_key",
-        "deposit",
-        "ticket_price",
-        "event_start",
-        "event_end",
-        "claim_deadline",
-        "forfeit_fee_bps",
-        "revenue_fee_bps",
-        "settle_delay",
-        "vesting_duration",
-        "status",
-      ],
+    expect(shape("EventRedeemer")).toEqual([
+      ["UpdateScanner", "key"],
+      ["Cancel"],
+      ["Register", "guest"],
+      ["Report", "guest"],
+      ["Confirm"],
+      ["Decide", "approve"],
+      ["UpdateDetails"],
     ]);
-    expect(shape("EventStatus")).toEqual([["Active"], ["Cancelled"]]);
-    expect(shape("EventRedeemer")).toEqual([["UpdateScanner", "key"], ["Cancel"]]);
   });
 
   it("the vault", () => {
     expect(shape("VaultDatum")).toEqual([
       ["SeatDatum", "event_id", "attendee"],
-      ["RevenueDatum", "event_id", "seat"],
+      ["RevenueDatum", "event_id", "seat", "attendee"],
+    ]);
+    expect(shape("Approval")).toEqual([
+      ["ForSeat", "signature"],
+      ["AtDoor", "time", "signature"],
     ]);
     expect(shape("VaultRedeemer")).toEqual([
-      ["Claim", "signature", "mint_badge"],
+      ["Claim", "approval"],
       ["Sweep"],
       ["Refund"],
       ["Settle"],
