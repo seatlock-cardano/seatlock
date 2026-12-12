@@ -4,15 +4,16 @@
 use aiken/builtin
 use aiken/collection/dict
 use aiken/collection/list
-use aiken/crypto.{ScriptHash, Signature, VerificationKeyHash, blake2b_256}
+use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aiken/primitive/bytearray
 use cardano/address.{Address, Script, VerificationKey, from_script}
-use cardano/assets.{AssetName, Lovelace, PolicyId}
+use cardano/assets.{Lovelace, PolicyId}
 use cardano/transaction.{InlineDatum, Output, OutputReference, Transaction}
 use contracts_library/vesting/types.{VestedAsset, VestingDatum} as vesting
 use seatlock/event_record
 use seatlock/types.{
-  Active, Cancelled, EventDatum, EventId, RevenueDatum, VaultDatum,
+  Active, Approval, AtDoor, Cancelled, Confirmed, EventDatum, EventId, ForSeat,
+  RevenueDatum, Time, VaultDatum,
 }
 use seatlock/validity
 
@@ -20,7 +21,7 @@ use seatlock/validity
 /// 30 days.
 pub const recovery_delay = 2_592_000_000
 
-/// A seat being spent.
+/// A seat being spent, or the ticket money that came from one.
 pub type Seat {
   reference: OutputReference,
   output: Output,
@@ -30,76 +31,109 @@ pub type Seat {
 
 // ---------------------------------------------------------------- Seat facts
 
-/// A seat is well-formed if it holds exactly what the event charges. Any other
-/// seat is not a valid registration and can only be refunded.
+/// A seat is well-formed if it holds exactly what the event charges, for a
+/// guest on the event's list. Any other seat is not a valid registration and
+/// can only be refunded.
 pub fn is_well_formed(seat: Seat, event: EventDatum) -> Bool {
   and {
     seat.output.value == assets.from_lovelace(
       event.deposit + event.ticket_price,
     ),
     seat.output.reference_script == None,
+    when seat.attendee.payment_credential is {
+      VerificationKey(attendee) -> list.has(event.guests, attendee)
+      Script(_) -> False
+    },
   }
 }
 
-/// The message a door scanner signs to approve one seat's check-in.
+/// How long a door code stays valid on chain: 2 minutes. The door shows a new
+/// one far more often; this leaves time to sign and for a block to come.
+pub const door_code_life = 120_000
+
+/// The message a door scanner signs to let one seat in. The last byte was a
+/// badge flag in v1; every check-in now mints a badge, so it is always `01`.
 pub fn approval_message(
   event_id: EventId,
   attendee: VerificationKeyHash,
   seat: OutputReference,
-  mint_badge: Bool,
 ) -> ByteArray {
-  let flag = if mint_badge {
-    #"01"
-  } else {
-    #"00"
-  }
   event_id
     |> bytearray.concat(attendee)
     |> bytearray.concat(seat.transaction_id)
     |> bytearray.concat(
         builtin.integer_to_bytearray(True, 2, seat.output_index),
       )
-    |> bytearray.concat(flag)
+    |> bytearray.concat(#"01")
 }
 
-/// The asset name of an attendee's badge for an event.
-pub fn badge_name(event_id: EventId, attendee: VerificationKeyHash) -> AssetName {
-  blake2b_256(bytearray.concat(event_id, attendee))
+/// The message a door screen signs at `time`: any registered guest can check
+/// in with it for `door_code_life`.
+pub fn door_message(event_id: EventId, time: Time) -> ByteArray {
+  event_id
+    |> bytearray.concat("door")
+    |> bytearray.concat(builtin.integer_to_bytearray(True, 8, time))
 }
 
 pub fn share(amount: Lovelace, bps: Int) -> Lovelace {
   amount * bps / event_record.max_bps
 }
 
+/// Whether the seats and ticket money of an event go back to their attendees:
+/// it was cancelled, or it was never confirmed in time.
+pub fn is_refundable(event: EventDatum, tx: Transaction) -> Bool {
+  when event.status is {
+    Cancelled -> True
+    Active ->
+      validity.first_instant(tx.validity_range) > event_record.decision_end(
+        event,
+      )
+    Confirmed -> False
+  }
+}
+
 // -------------------------------------------------------------------- Actions
 
-/// Check in. Never paused, so a pause cannot make an attendee miss the deadline.
+/// Check in. The guest signs, so only they can use a door code, and gets a
+/// badge: the badges prove the event took place. Never paused, so a pause
+/// cannot make an attendee miss the deadline.
 pub fn can_claim(
   seat: Seat,
   event: EventDatum,
   vault: ScriptHash,
-  signature: Signature,
-  mint_badge: Bool,
+  approval: Approval,
   tx: Transaction,
 ) -> Bool {
   expect VerificationKey(attendee) = seat.attendee.payment_credential
-  let badge = badge_name(seat.event_id, attendee)
+  let badge = event_record.badge_name(seat.event_id, attendee)
   let minted = tx.mint |> assets.tokens(vault) |> dict.to_pairs
+  let first = validity.first_instant(tx.validity_range)
+  let last = validity.last_instant(tx.validity_range)
+  let approved = when approval is {
+    ForSeat { signature } ->
+      crypto.verify_ed25519_signature(
+        event.scanner_key,
+        approval_message(seat.event_id, attendee, seat.reference),
+        signature,
+      )
+    AtDoor { time, signature } -> and {
+        first >= time,
+        last <= time + door_code_life,
+        crypto.verify_ed25519_signature(
+          event.scanner_key,
+          door_message(seat.event_id, time),
+          signature,
+        ),
+      }
+  }
   and {
     is_well_formed(seat, event),
     event.status == Active,
-    validity.first_instant(tx.validity_range) >= event.event_start,
-    validity.last_instant(tx.validity_range) <= event.claim_deadline,
-    crypto.verify_ed25519_signature(
-      event.scanner_key,
-      approval_message(seat.event_id, attendee, seat.reference, mint_badge),
-      signature,
-    ),
-    if mint_badge {
-      minted == [Pair(badge, 1)]
-    } else {
-      minted == []
-    },
+    first >= event.event_start,
+    last <= event.claim_deadline,
+    list.has(tx.extra_signatories, attendee),
+    approved,
+    minted == [Pair(badge, 1)],
     list.any(
       tx.outputs,
       fn(output) {
@@ -107,7 +141,7 @@ pub fn can_claim(
           output.address == seat.attendee,
           is_tagged(output, seat),
           assets.lovelace_of(output.value) >= event.deposit,
-          !mint_badge || assets.quantity_of(output.value, vault, badge) == 1,
+          assets.quantity_of(output.value, vault, badge) == 1,
         }
       },
     ),
@@ -120,7 +154,8 @@ pub fn can_claim(
   }
 }
 
-/// Forfeit a no-show's seat. The caller checks the pause.
+/// Forfeit a no-show's seat, once the event is confirmed. The caller checks the
+/// pause.
 pub fn can_sweep(
   seat: Seat,
   event: EventDatum,
@@ -131,7 +166,7 @@ pub fn can_sweep(
   let total = event.deposit + event.ticket_price
   and {
     is_well_formed(seat, event),
-    event.status == Active,
+    event.status == Confirmed,
     list.has(tx.extra_signatories, event.organizer),
     validity.first_instant(tx.validity_range) > event.claim_deadline,
     if event.ticket_price == 0 {
@@ -152,27 +187,43 @@ pub fn can_sweep(
 /// Return a seat to its attendee. Anyone can submit this, and it is never
 /// paused.
 pub fn can_refund(seat: Seat, event: EventDatum, tx: Transaction) -> Bool {
+  and {
+    !is_well_formed(seat, event) || is_refundable(event, tx),
+    returns(seat, tx),
+  }
+}
+
+/// Return ticket money to the attendee it came from. Anyone can submit this,
+/// and it is never paused.
+pub fn can_refund_revenue(
+  seat: Seat,
+  event: EventDatum,
+  tx: Transaction,
+) -> Bool {
+  is_refundable(event, tx) && returns(seat, tx)
+}
+
+/// Everything the UTxO holds goes back to its attendee, unless they signed and
+/// chose where it goes.
+fn returns(seat: Seat, tx: Transaction) -> Bool {
   let is_signed = when seat.attendee.payment_credential is {
     VerificationKey(attendee) -> list.has(tx.extra_signatories, attendee)
     Script(_) -> False
   }
-  and {
-    event.status == Cancelled || !is_well_formed(seat, event),
-    is_signed || list.any(
-      tx.outputs,
-      fn(output) {
-        and {
-          output.address == seat.attendee,
-          is_tagged(output, seat),
-          assets.match(output.value, seat.output.value, >=),
-        }
-      },
-    ),
-  }
+  is_signed || list.any(
+    tx.outputs,
+    fn(output) {
+      and {
+        output.address == seat.attendee,
+        is_tagged(output, seat),
+        assets.match(output.value, seat.output.value, >=),
+      }
+    },
+  )
 }
 
-/// Pay out revenue: the platform's fee, and the rest into linear vesting. The
-/// caller checks the pause.
+/// Pay out the revenue of a confirmed event: the platform's fee, and the rest
+/// into linear vesting. The caller checks the pause.
 pub fn can_settle(
   event_id: EventId,
   event: EventDatum,
@@ -200,6 +251,7 @@ pub fn can_settle(
     recovery_time: end_time + recovery_delay,
   }
   and {
+    event.status == Confirmed,
     list.has(tx.extra_signatories, event.organizer),
     start_time >= event.event_end + event.settle_delay,
     fee == 0 || list.any(
@@ -284,6 +336,7 @@ fn moves_to_revenue(
   let datum: Data = RevenueDatum {
     event_id: seat.event_id,
     seat: seat.reference,
+    attendee: seat.attendee,
   }
   list.any(
     outputs,

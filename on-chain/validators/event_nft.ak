@@ -10,10 +10,10 @@ use cardano/transaction.{
 }
 use seatlock/event_record
 use seatlock/fixtures.{
-  ada, event_hash, event_id, free_event, inline, other_event_id, paid_event, pay,
-  ref, stranger_key, wallet_input,
+  ada, attendee_key, event_hash, event_id, free_event, fresh, inline,
+  other_event_id, paid_event, pay, ref, stranger_key, wallet_input,
 }
-use seatlock/types.{Cancelled, EventDatum}
+use seatlock/types.{Cancelled, Confirmed, EventDatum}
 
 /// Creates one event. The policy id is the event's id: `seed` can be spent only
 /// once, so only one Event NFT can ever exist under it.
@@ -65,7 +65,12 @@ fn nft(quantity: Int) -> Assets {
   from_asset(event_id, event_record.token_name, quantity)
 }
 
+/// The record as created: nobody has registered yet.
 fn record_output(record: EventDatum) -> Output {
+  record_output_as_is(fresh(record))
+}
+
+fn record_output_as_is(record: EventDatum) -> Output {
   pay(
     from_script(event_hash),
     assets.merge(from_lovelace(3 * ada), nft(1)),
@@ -118,6 +123,7 @@ test create_at_upper_limits() {
       name: long_name,
       forfeit_fee_bps: 10_000,
       revenue_fee_bps: 10_000,
+      capacity: 60,
     },
   )
 }
@@ -279,4 +285,42 @@ test fail_negative_settle_delay() fail {
 
 test fail_no_vesting() fail {
   create(EventDatum { ..free_event(), vesting_duration: 0 })
+}
+
+test fail_paid_with_deposit() fail {
+  create(EventDatum { ..paid_event(), deposit: 2 * ada })
+}
+
+test fail_no_capacity() fail {
+  create(EventDatum { ..free_event(), capacity: 0 })
+}
+
+test fail_capacity_above_most() fail {
+  create(EventDatum { ..free_event(), capacity: 61 })
+}
+
+test fail_already_confirmed() fail {
+  create(EventDatum { ..free_event(), status: Confirmed })
+}
+
+test fail_starts_with_guests() fail {
+  run(
+    Transaction {
+      ..create_tx(free_event()),
+      outputs: [record_output_as_is(free_event())],
+    },
+  )
+}
+
+test fail_starts_with_reports() fail {
+  run(
+    Transaction {
+      ..create_tx(free_event()),
+      outputs: [
+        record_output_as_is(
+          EventDatum { ..fresh(free_event()), reports: [attendee_key] },
+        ),
+      ],
+    },
+  )
 }

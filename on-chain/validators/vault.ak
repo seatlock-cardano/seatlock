@@ -15,19 +15,19 @@ use protocol_settings
 use seatlock/event_record
 use seatlock/fixtures.{
   ada, approval_with_badge, approval_without_badge, attendee, attendee_key,
-  beneficiary_key, deadline, during_check_in, end, event_id, event_input,
-  free_event, inline, organizer_key, other_event_id, paid_event, pay,
-  platform_key, ref, revenue_input, revenue_output, seat_input, seat_ref,
-  settle_delay, start, stranger_key, tx_at, vault_hash, vesting_duration,
-  vesting_hash, with_status,
+  beneficiary_key, deadline, door_signature, door_time, during_check_in, end,
+  event_id, event_input, free_event, inline, organizer_key, other_event_id,
+  paid_event, pay, platform_key, ref, revenue_input, revenue_output, seat_input,
+  seat_ref, settle_delay, start, stranger_key, tx_at, vault_hash,
+  vesting_duration, vesting_hash, with_guests, with_status,
 }
 use seatlock/types.{
-  Cancelled, Claim, EventDatum, Refund, RevenueDatum, SeatDatum, Settle, Sweep,
-  VaultDatum, VaultRedeemer,
+  AtDoor, Cancelled, Claim, Confirmed, EventDatum, ForSeat, Refund, RevenueDatum,
+  SeatDatum, Settle, Sweep, VaultDatum, VaultRedeemer,
 }
 use seatlock/vault_rules.{
-  Seat, approval_message, badge_name, can_claim, can_refund, can_settle,
-  can_sweep, recovery_delay,
+  Seat, approval_message, can_claim, can_refund, can_refund_revenue, can_settle,
+  can_sweep, door_message, recovery_delay,
 }
 
 /// Holds seats and revenue, and mints badges. Vault and badge policy are one
@@ -60,25 +60,33 @@ validator vault(
         let event = event_record.read(tx.reference_inputs, event_id)
         let seat = Seat { reference: own_ref, output: own, event_id, attendee }
         when redeemer is {
-          Claim { signature, mint_badge } ->
-            can_claim(seat, event, own_hash, signature, mint_badge, tx)
+          Claim { approval } -> can_claim(seat, event, own_hash, approval, tx)
           Sweep ->
             is_live() && can_sweep(seat, event, own_hash, fee_address, tx)
           Refund -> can_refund(seat, event, tx)
           Settle -> False
         }
       }
-      RevenueDatum { event_id, .. } -> {
-        expect redeemer == Settle
+      RevenueDatum { event_id, attendee, .. } -> {
         let event = event_record.read(tx.reference_inputs, event_id)
-        is_live() && can_settle(
-          event_id,
-          event,
-          own_hash,
-          fee_address,
-          vesting_script,
-          tx,
-        )
+        when redeemer is {
+          Settle ->
+            is_live() && can_settle(
+              event_id,
+              event,
+              own_hash,
+              fee_address,
+              vesting_script,
+              tx,
+            )
+          Refund ->
+            can_refund_revenue(
+              Seat { reference: own_ref, output: own, event_id, attendee },
+              event,
+              tx,
+            )
+          _ -> False
+        }
       }
     }
   }
@@ -100,7 +108,7 @@ validator vault(
               if input.address.payment_credential == Script(policy_id) {
                 expect action: VaultRedeemer = redeemer
                 when action is {
-                  Claim { mint_badge, .. } -> mint_badge
+                  Claim { .. } -> True
                   _ -> False
                 }
               } else {
@@ -213,7 +221,11 @@ fn with_references(tx: Transaction, inputs: List<Input>) -> Transaction {
 // ---------------------------------------------------------------------- Claim
 
 fn badge() -> AssetName {
-  badge_name(event_id, attendee_key)
+  event_record.badge_name(event_id, attendee_key)
+}
+
+fn confirmed(event: EventDatum) -> EventDatum {
+  with_status(event, Confirmed)
 }
 
 fn claim_output(event: EventDatum) -> Output {
@@ -230,6 +242,7 @@ fn claim_tx(event: EventDatum) -> Transaction {
     ..tx_at(during_check_in()),
     inputs: [seat_input(seat_ref, from_lovelace(price(event)))],
     reference_inputs: [event_input(event)],
+    extra_signatories: [attendee_key],
     mint: from_asset(vault_hash, badge(), 1),
     outputs: if event.ticket_price == 0 {
       [claim_output(event)]
@@ -239,8 +252,7 @@ fn claim_tx(event: EventDatum) -> Transaction {
   }
 }
 
-const claim_redeemer =
-  Claim { signature: approval_with_badge, mint_badge: True }
+const claim_redeemer = Claim { approval: ForSeat(approval_with_badge) }
 
 fn claim(tx: Transaction) -> Bool {
   run_seat(claim_redeemer, tx)
@@ -254,20 +266,8 @@ fn claim_paid() -> Transaction {
   claim_tx(paid_event())
 }
 
-/// Check in an extra seat, without a badge.
-fn claim_guest_tx() -> Transaction {
-  Transaction {
-    ..claim_free(),
-    mint: assets.zero,
-    outputs: [pay(attendee(), from_lovelace(10 * ada), tag(seat_ref))],
-  }
-}
-
-const claim_guest_redeemer =
-  Claim { signature: approval_without_badge, mint_badge: False }
-
 test approval_message_matches_spec() {
-  approval_message(event_id, attendee_key, seat_ref, True) == #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc010301"
+  approval_message(event_id, attendee_key, seat_ref) == #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc010301"
 }
 
 test claim_free_event() {
@@ -276,10 +276,6 @@ test claim_free_event() {
 
 test claim_paid_event() {
   claim(claim_paid())
-}
-
-test claim_without_badge() {
-  run_seat(claim_guest_redeemer, claim_guest_tx())
 }
 
 test claim_while_paused() {
@@ -335,10 +331,7 @@ test fail_claim_fake_event_record() fail {
 }
 
 test fail_claim_forged_signature() fail {
-  run_seat(
-    Claim { signature: approval_without_badge, mint_badge: True },
-    claim_free(),
-  )
+  run_seat(Claim { approval: ForSeat(approval_without_badge) }, claim_free())
 }
 
 test fail_claim_by_old_scanner() fail {
@@ -354,13 +347,6 @@ test fail_claim_by_old_scanner() fail {
         ),
       ],
     ),
-  )
-}
-
-test fail_claim_adds_unapproved_badge() fail {
-  run_seat(
-    Claim { signature: approval_without_badge, mint_badge: False },
-    Transaction { ..claim_guest_tx(), mint: claim_free().mint },
   )
 }
 
@@ -445,7 +431,7 @@ test fail_claim_mints_two_badges() fail {
 }
 
 test fail_claim_mints_badge_for_other() fail {
-  let name = badge_name(event_id, stranger_key)
+  let name = event_record.badge_name(event_id, stranger_key)
   claim(
     Transaction {
       ..claim_free(),
@@ -520,7 +506,13 @@ test fail_claim_revenue_to_other_event() fail {
       claim_paid(),
       Output {
         ..revenue_output(40 * ada, seat_ref),
-        datum: inline(RevenueDatum { event_id: other_event_id, seat: seat_ref }),
+        datum: inline(
+          RevenueDatum {
+            event_id: other_event_id,
+            seat: seat_ref,
+            attendee: attendee(),
+          },
+        ),
       },
     ),
   )
@@ -575,6 +567,90 @@ test fail_claim_revenue_with_script() fail {
   )
 }
 
+test fail_claim_unsigned_by_attendee() fail {
+  claim(Transaction { ..claim_free(), extra_signatories: [stranger_key] })
+}
+
+test fail_claim_unregistered_guest() fail {
+  claim(
+    with_references(claim_free(), [event_input(with_guests(free_event(), []))]),
+  )
+}
+
+test fail_claim_confirmed_event() fail {
+  claim(with_references(claim_free(), [event_input(confirmed(free_event()))]))
+}
+
+// Door codes
+
+const door_redeemer = Claim { approval: AtDoor(door_time, door_signature) }
+
+fn door_claim() -> Transaction {
+  at_time(claim_free(), interval.between(door_time, door_time + 120_000))
+}
+
+test door_message_layout() {
+  door_message(event_id, door_time) == #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa646f6f720000000000102ca0"
+}
+
+test claim_with_door_code() {
+  run_seat(door_redeemer, door_claim())
+}
+
+test claim_with_door_code_paid() {
+  run_seat(
+    door_redeemer,
+    at_time(claim_paid(), interval.between(door_time, door_time + 1)),
+  )
+}
+
+test fail_door_code_before_its_time() fail {
+  run_seat(
+    door_redeemer,
+    at_time(claim_free(), interval.between(door_time - 1, door_time + 1)),
+  )
+}
+
+test fail_door_code_expired() fail {
+  run_seat(
+    door_redeemer,
+    at_time(claim_free(), interval.between(door_time, door_time + 120_001)),
+  )
+}
+
+test fail_door_code_other_time() fail {
+  run_seat(
+    Claim { approval: AtDoor(door_time + 1, door_signature) },
+    at_time(claim_free(), interval.between(door_time + 1, door_time + 2)),
+  )
+}
+
+test fail_door_code_seat_signature() fail {
+  run_seat(
+    Claim { approval: AtDoor(door_time, approval_with_badge) },
+    door_claim(),
+  )
+}
+
+test fail_door_code_unsigned_by_attendee() fail {
+  run_seat(
+    door_redeemer,
+    Transaction { ..door_claim(), extra_signatories: [stranger_key] },
+  )
+}
+
+test fail_door_code_unregistered_guest() fail {
+  run_seat(
+    door_redeemer,
+    with_references(door_claim(), [event_input(with_guests(free_event(), []))]),
+  )
+}
+
+test fail_door_code_after_deadline() fail {
+  let late = EventDatum { ..free_event(), claim_deadline: door_time + 60_000 }
+  run_seat(door_redeemer, with_references(door_claim(), [event_input(late)]))
+}
+
 // ---------------------------------------------------------------------- Sweep
 
 /// A no-show's seat. For a free event with a 10 ADA deposit and a 10% fee.
@@ -582,7 +658,7 @@ fn sweep_tx(event: EventDatum) -> Transaction {
   Transaction {
     ..tx_at(interval.after(deadline + 1)),
     inputs: [seat_input(seat_ref, from_lovelace(price(event)))],
-    reference_inputs: live(event),
+    reference_inputs: live(confirmed(event)),
     extra_signatories: [organizer_key],
     outputs: if event.ticket_price == 0 {
       [
@@ -638,11 +714,15 @@ test fail_sweep_unsigned() fail {
 }
 
 test fail_sweep_while_paused() fail {
-  sweep(with_references(sweep_free(), paused(free_event())))
+  sweep(with_references(sweep_free(), paused(confirmed(free_event()))))
 }
 
 test fail_sweep_without_settings() fail {
-  sweep(with_references(sweep_free(), [event_input(free_event())]))
+  sweep(with_references(sweep_free(), [event_input(confirmed(free_event()))]))
+}
+
+test fail_sweep_unconfirmed_event() fail {
+  sweep(with_references(sweep_free(), live(free_event())))
 }
 
 test fail_sweep_cancelled_event() fail {
@@ -698,13 +778,13 @@ test fail_sweep_paid_to_organizer() fail {
   sweep(
     first(
       sweep_paid(),
-      pay(organizer(), from_lovelace(42 * ada), tag(seat_ref)),
+      pay(organizer(), from_lovelace(40 * ada), tag(seat_ref)),
     ),
   )
 }
 
 test fail_sweep_paid_short_revenue() fail {
-  sweep(first(sweep_paid(), revenue_output(42 * ada - 1, seat_ref)))
+  sweep(first(sweep_paid(), revenue_output(40 * ada - 1, seat_ref)))
 }
 
 fn sweep_two_seats() -> Transaction {
@@ -751,10 +831,10 @@ fn cancelled_event() -> EventDatum {
 fn refund_tx() -> Transaction {
   Transaction {
     ..tx_at(interval.everything),
-    inputs: [seat_input(seat_ref, from_lovelace(42 * ada))],
+    inputs: [seat_input(seat_ref, from_lovelace(40 * ada))],
     reference_inputs: [event_input(cancelled_event())],
     extra_signatories: [stranger_key],
-    outputs: [pay(attendee(), from_lovelace(42 * ada), tag(seat_ref))],
+    outputs: [pay(attendee(), from_lovelace(40 * ada), tag(seat_ref))],
   }
 }
 
@@ -792,6 +872,46 @@ test refund_malformed_seat() {
   )
 }
 
+test refund_unregistered_seat() {
+  refund(
+    with_references(
+      refund_tx(),
+      [event_input(with_guests(paid_event(), [stranger_key]))],
+    ),
+  )
+}
+
+fn too_late() -> transaction.ValidityRange {
+  interval.after(event_record.decision_end(paid_event()) + 1)
+}
+
+test refund_never_confirmed() {
+  refund(
+    at_time(
+      with_references(refund_tx(), [event_input(paid_event())]),
+      too_late(),
+    ),
+  )
+}
+
+test fail_refund_before_decision_end() fail {
+  refund(
+    at_time(
+      with_references(refund_tx(), [event_input(paid_event())]),
+      interval.after(event_record.decision_end(paid_event())),
+    ),
+  )
+}
+
+test fail_refund_confirmed_event() fail {
+  refund(
+    at_time(
+      with_references(refund_tx(), [event_input(confirmed(paid_event()))]),
+      too_late(),
+    ),
+  )
+}
+
 test fail_refund_active_event() fail {
   refund(with_references(refund_tx(), [event_input(paid_event())]))
 }
@@ -814,7 +934,7 @@ test fail_refund_skimmed() fail {
   refund(
     first(
       refund_tx(),
-      pay(attendee(), from_lovelace(42 * ada - 1), tag(seat_ref)),
+      pay(attendee(), from_lovelace(40 * ada - 1), tag(seat_ref)),
     ),
   )
 }
@@ -823,7 +943,7 @@ test fail_refund_keeps_tokens() fail {
   refund(
     holding(
       refund_tx(),
-      from_lovelace(42 * ada) |> assets.add(other_event_id, "gift", 3),
+      from_lovelace(40 * ada) |> assets.add(other_event_id, "gift", 3),
     ),
   )
 }
@@ -834,7 +954,7 @@ test fail_refund_to_stranger() fail {
       refund_tx(),
       pay(
         from_verification_key(stranger_key),
-        from_lovelace(42 * ada),
+        from_lovelace(40 * ada),
         tag(seat_ref),
       ),
     ),
@@ -848,7 +968,7 @@ test fail_refund_changes_stake_credential() fail {
       pay(
         from_verification_key(attendee_key)
           |> address.with_delegation_key(stranger_key),
-        from_lovelace(42 * ada),
+        from_lovelace(40 * ada),
         tag(seat_ref),
       ),
     ),
@@ -856,15 +976,15 @@ test fail_refund_changes_stake_credential() fail {
 }
 
 test fail_refund_untagged() fail {
-  refund(first(refund_tx(), pay(attendee(), from_lovelace(42 * ada), NoDatum)))
+  refund(first(refund_tx(), pay(attendee(), from_lovelace(40 * ada), NoDatum)))
 }
 
 test fail_refund_two_seats_paying_one() fail {
   let tx = Transaction {
     ..refund_tx(),
     inputs: [
-      seat_input(seat_ref, from_lovelace(42 * ada)),
-      seat_input(ref(5), from_lovelace(42 * ada)),
+      seat_input(seat_ref, from_lovelace(40 * ada)),
+      seat_input(ref(5), from_lovelace(40 * ada)),
     ],
   }
   refund(tx) && run(seat_datum(), Refund, ref(5), tx)
@@ -894,7 +1014,7 @@ fn settle_tx() -> Transaction {
   Transaction {
     ..tx_at(interval.after(settle_time)),
     inputs: [revenue_input(ref(2), 60 * ada), revenue_input(ref(3), 40 * ada)],
-    reference_inputs: live(paid_event()),
+    reference_inputs: live(confirmed(paid_event())),
     extra_signatories: [organizer_key],
     outputs: [
       pay(platform(), from_lovelace(2 * ada), NoDatum),
@@ -903,9 +1023,13 @@ fn settle_tx() -> Transaction {
   }
 }
 
+fn revenue(seat: OutputReference) -> VaultDatum {
+  RevenueDatum { event_id, seat, attendee: attendee() }
+}
+
 fn settle(tx: Transaction) -> Bool {
-  run(RevenueDatum { event_id, seat: ref(2) }, Settle, ref(2), tx) && run(
-    RevenueDatum { event_id, seat: ref(3) },
+  run(revenue(ref(2)), Settle, ref(2), tx) && run(
+    revenue(ref(3)),
     Settle,
     ref(3),
     tx,
@@ -914,7 +1038,7 @@ fn settle(tx: Transaction) -> Bool {
 
 /// Run only the first input's check, for transactions that mix inputs.
 fn settle_first(tx: Transaction) -> Bool {
-  run(RevenueDatum { event_id, seat: ref(2) }, Settle, ref(2), tx)
+  run(revenue(ref(2)), Settle, ref(2), tx)
 }
 
 fn settle_into(output: Output) -> Bool {
@@ -926,7 +1050,7 @@ test settle_revenue() {
 }
 
 test settle_without_fee() {
-  let event = EventDatum { ..paid_event(), revenue_fee_bps: 0 }
+  let event = EventDatum { ..confirmed(paid_event()), revenue_fee_bps: 0 }
   let datum = VestingDatum {
     ..payout_datum(),
     vesting: [VestedAsset { policy: "", name: "", total: 100 * ada }],
@@ -940,6 +1064,14 @@ test settle_without_fee() {
       ],
     },
   )
+}
+
+test fail_settle_unconfirmed() fail {
+  settle(with_references(settle_tx(), live(paid_event())))
+}
+
+test fail_settle_cancelled() fail {
+  settle(with_references(settle_tx(), live(cancelled_event())))
 }
 
 test fail_settle_early() fail {
@@ -968,7 +1100,7 @@ test fail_settle_unsigned() fail {
 }
 
 test fail_settle_while_paused() fail {
-  settle(with_references(settle_tx(), paused(paid_event())))
+  settle(with_references(settle_tx(), paused(confirmed(paid_event()))))
 }
 
 test fail_settle_short_fee() fail {
@@ -1049,7 +1181,7 @@ test fail_settle_with_seat() fail {
   settle_first(
     Transaction {
       ..tx,
-      inputs: [seat_input(seat_ref, from_lovelace(42 * ada)), ..tx.inputs],
+      inputs: [seat_input(seat_ref, from_lovelace(40 * ada)), ..tx.inputs],
     },
   )
 }
@@ -1066,7 +1198,11 @@ test fail_settle_two_events() fail {
           output: Output {
             ..other.output,
             datum: inline(
-              RevenueDatum { event_id: other_event_id, seat: ref(4) },
+              RevenueDatum {
+                event_id: other_event_id,
+                seat: ref(4),
+                attendee: attendee(),
+              },
             ),
             value: assets.zero,
           },
@@ -1097,20 +1233,97 @@ test fail_settle_a_seat() fail {
 }
 
 test fail_sweep_revenue() fail {
-  run(RevenueDatum { event_id, seat: ref(2) }, Sweep, ref(2), settle_tx())
+  run(revenue(ref(2)), Sweep, ref(2), settle_tx())
 }
 
-test fail_refund_revenue() fail {
-  run(RevenueDatum { event_id, seat: ref(2) }, Refund, ref(2), settle_tx())
+test fail_refund_revenue_of_confirmed_event() fail {
+  run(revenue(ref(2)), Refund, ref(2), settle_tx())
+}
+
+/// Ticket money from a guest who checked in, back to them.
+fn revenue_refund_tx() -> Transaction {
+  Transaction {
+    ..tx_at(interval.everything),
+    inputs: [revenue_input(ref(2), 40 * ada)],
+    reference_inputs: [event_input(cancelled_event())],
+    extra_signatories: [stranger_key],
+    outputs: [pay(attendee(), from_lovelace(40 * ada), tag(ref(2)))],
+  }
+}
+
+fn refund_revenue(tx: Transaction) -> Bool {
+  run(revenue(ref(2)), Refund, ref(2), tx)
+}
+
+test refund_revenue_of_cancelled_event() {
+  refund_revenue(revenue_refund_tx())
+}
+
+test refund_revenue_never_confirmed() {
+  refund_revenue(
+    at_time(
+      with_references(revenue_refund_tx(), [event_input(paid_event())]),
+      too_late(),
+    ),
+  )
+}
+
+test refund_revenue_by_attendee() {
+  refund_revenue(
+    Transaction {
+      ..revenue_refund_tx(),
+      extra_signatories: [attendee_key],
+      outputs: [],
+    },
+  )
+}
+
+test fail_refund_revenue_of_active_event() fail {
+  refund_revenue(
+    at_time(
+      with_references(revenue_refund_tx(), [event_input(paid_event())]),
+      interval.after(start),
+    ),
+  )
+}
+
+test fail_refund_revenue_skimmed() fail {
+  refund_revenue(
+    first(
+      revenue_refund_tx(),
+      pay(attendee(), from_lovelace(40 * ada - 1), tag(ref(2))),
+    ),
+  )
+}
+
+test fail_refund_revenue_to_stranger() fail {
+  refund_revenue(
+    first(
+      revenue_refund_tx(),
+      pay(
+        from_verification_key(stranger_key),
+        from_lovelace(40 * ada),
+        tag(ref(2)),
+      ),
+    ),
+  )
+}
+
+test fail_refund_revenue_untagged() fail {
+  refund_revenue(
+    first(
+      revenue_refund_tx(),
+      pay(attendee(), from_lovelace(40 * ada), NoDatum),
+    ),
+  )
+}
+
+test fail_sweep_revenue_of_cancelled_event() fail {
+  run(revenue(ref(2)), Sweep, ref(2), revenue_refund_tx())
 }
 
 test fail_claim_revenue() fail {
-  run(
-    RevenueDatum { event_id, seat: ref(2) },
-    claim_redeemer,
-    ref(2),
-    settle_tx(),
-  )
+  run(revenue(ref(2)), claim_redeemer, ref(2), settle_tx())
 }
 
 // --------------------------------------------------------------------- Badges
@@ -1151,10 +1364,6 @@ test fail_mint_with_other_scripts_input() fail {
 
 fn revenue_at_event_script() -> Input {
   Input { ..event_input(free_event()), output_reference: seat_ref }
-}
-
-test fail_mint_without_approval() fail {
-  run_mint(mint_tx(claim_guest_redeemer))
 }
 
 test fail_mint_on_refund() fail {
