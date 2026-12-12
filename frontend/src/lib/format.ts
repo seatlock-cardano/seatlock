@@ -1,8 +1,11 @@
-/** "10 ADA", "2.5 ADA" */
+/** "ADA" on mainnet, "tADA" on preprod / preview / devnet. */
+export const adaUnit = __CHAIN__.network === "mainnet" ? "ADA" : "tADA";
+
+/** "10 ADA" on mainnet, "10 tADA" on testnets. */
 export function ada(lovelace: bigint): string {
   const whole = (lovelace / 1_000_000n).toLocaleString();
   const rest = (lovelace % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
-  return `${whole}${rest && `.${rest}`} ADA`;
+  return `${whole}${rest && `.${rest}`} ${adaUnit}`;
 }
 
 /** An amount in ADA as typed, in lovelace. Null if it is not one. */

@@ -1,3 +1,5 @@
+import { adaUnit } from "./format";
+
 /** An error in words the person can act on. */
 export function explain(error: unknown): string {
   const { code, message = "", info = "", cause } = (error ?? {}) as {
@@ -16,9 +18,9 @@ export function explain(error: unknown): string {
   }
   switch (code) {
     case "INSUFFICIENT_FUNDS":
-      return "Your wallet does not have enough ADA for this and the network fee.";
+      return `Your wallet does not have enough ${adaUnit} for this and the network fee.`;
     case "INSUFFICIENT_COLLATERAL":
-      return "Your wallet needs about 5 more ADA, held as collateral while the contract runs. It is not spent.";
+      return `Your wallet needs about 5 more ${adaUnit}, held as collateral while the contract runs. It is not spent.`;
     case "EVALUATION_FAILED":
       return "The contract refused this. Reload the page: the event may have changed, or the protocol may be paused.";
     case "PROVIDER_FAILED":

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { doorKeys } from "./door";
 import { calendarFile, fileName } from "./calendar";
 import { explain } from "./errors";
-import { ada, duration, parseAda, plural, soon } from "./format";
+import { ada, adaUnit, duration, parseAda, plural, soon } from "./format";
 import { blur, distance, readPlace } from "./geo";
 import { bytesIn, decimal, text, webAddress, wholeNumber } from "./input";
 import { attendanceNeeded, moneyOf, phaseOf, setPeriods } from "./phase";
@@ -81,10 +81,10 @@ describe("routes", () => {
 });
 
 describe("amounts", () => {
-  it("shows lovelace as ADA", () => {
-    expect(ada(10_000_000n)).toBe("10 ADA");
-    expect(ada(2_500_000n)).toBe("2.5 ADA");
-    expect(ada(1n)).toBe("0.000001 ADA");
+  it("shows lovelace with the network unit", () => {
+    expect(ada(10_000_000n)).toBe(`10 ${adaUnit}`);
+    expect(ada(2_500_000n)).toBe(`2.5 ${adaUnit}`);
+    expect(ada(1n)).toBe(`0.000001 ${adaUnit}`);
   });
 
   it("reads typed ADA exactly", () => {

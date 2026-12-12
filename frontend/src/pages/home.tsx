@@ -5,7 +5,7 @@ import { EventsMap } from "../components/map";
 import { Check, Empty, Icon, Pending, Ticket } from "../components/ui";
 import { useChain, useNow } from "../lib/app";
 import { type EventSummary, loadSummaries } from "../lib/data";
-import { plural } from "../lib/format";
+import { adaUnit, plural } from "../lib/format";
 import { findMe, forgetMe, useHere } from "../lib/geo";
 import { phaseOf } from "../lib/phase";
 import { href } from "../lib/routes";
@@ -30,7 +30,7 @@ export function HomePage() {
             Show up. Get it back.
           </h1>
           <p>
-            Events people actually turn up to. Guests leave a small deposit in ADA, and get it back
+            Events people actually turn up to. Guests leave a small deposit in {adaUnit}, and get it back
             when they check in.
           </p>
           <div className="buttons">
@@ -54,7 +54,7 @@ export function HomePage() {
           <Ticket className="t2">&nbsp;</Ticket>
           <Ticket className="t1" stub={<Check size={76} />}>
             <small>Your seat</small>
-            <strong>10 ADA</strong>
+            <strong>10 {adaUnit}</strong>
             <em>Deposit returned</em>
           </Ticket>
         </div>

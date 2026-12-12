@@ -3,6 +3,7 @@ import { Component, lazy, type ReactNode, Suspense, useEffect, useMemo } from "r
 import { Header } from "./components/header";
 import { Pending, TxDialog, WalletDialog } from "./components/ui";
 import { network, networkName } from "./lib/chain";
+import { adaUnit } from "./lib/format";
 import { href, parseRoute, type Route, useHash } from "./lib/routes";
 import { HomePage } from "./pages/home";
 
@@ -78,7 +79,7 @@ class Safely extends Component<{ children: ReactNode }, { failed: boolean }> {
     return (
       <main className="band narrow">
         <h1>Something went wrong</h1>
-        <p>Your ADA and your tickets are safe: they are on Cardano, not on this page.</p>
+        <p>Your {adaUnit} and your tickets are safe: they are on Cardano, not on this page.</p>
         <button type="button" className="primary" onClick={() => location.reload()}>
           Reload the page
         </button>
@@ -112,7 +113,7 @@ export function App() {
         <p>
           {network === "mainnet"
             ? "SeatLock has not been audited."
-            : `Running on ${networkName.toLowerCase()}, with test ADA. SeatLock has not been audited.`}
+            : `Running on ${networkName.toLowerCase()}, with ${adaUnit}. SeatLock has not been audited.`}
         </p>
         <p>
           <a href={href.how}>How it works</a>

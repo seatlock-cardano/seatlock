@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useApp, useIsLoading } from "../lib/app";
 import { faucetUrl, network, networkName } from "../lib/chain";
-import { ada, shorten } from "../lib/format";
+import { ada, adaUnit, shorten } from "../lib/format";
 import { href, type Route } from "../lib/routes";
 import { Copy, Icon } from "./ui";
 
@@ -127,7 +127,7 @@ function WalletMenu() {
           <Copy text={wallet.address}>Copy address</Copy>
           {faucetUrl && (
             <a className="button" href={faucetUrl} target="_blank" rel="noreferrer">
-              Get test ADA
+              Get {adaUnit}
             </a>
           )}
           <button type="button" onClick={disconnect}>

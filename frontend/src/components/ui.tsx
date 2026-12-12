@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../lib/app";
 import { explorerUrl, faucetUrl, isDevnet, networkName, SetupError } from "../lib/chain";
 import { explain } from "../lib/errors";
+import { adaUnit } from "../lib/format";
 import { walletChoices } from "../lib/wallet";
 
 /** A ticket: the main part, and a stub torn along the dotted line. */
@@ -87,7 +88,7 @@ export function WalletDialog() {
         <>
           <p className="quiet">
             {isDevnet
-              ? "The test wallet comes with free test ADA."
+              ? `The test wallet comes with free ${adaUnit}.`
               : "Connecting lets SeatLock see your address. Nothing is spent until you approve it in your wallet."}
           </p>
           <ul className="wallets">
@@ -111,7 +112,7 @@ export function WalletDialog() {
       ) : (
         <>
           <p>
-            A wallet holds your ADA and your tickets. You need one to reserve a seat or host an
+            A wallet holds your {adaUnit} and your tickets. You need one to reserve a seat or host an
             event, and it takes a few minutes to set up:
           </p>
           <ol className="numbered">
@@ -132,7 +133,7 @@ export function WalletDialog() {
                 <li>
                   Get{" "}
                   <a href={faucetUrl} target="_blank" rel="noreferrer">
-                    free test ADA
+                    free {adaUnit}
                   </a>
                   .
                 </li>

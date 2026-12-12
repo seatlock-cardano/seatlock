@@ -14,7 +14,7 @@ import { Choice, Field, focusProblem, ImageFields } from "../components/form";
 import { LocationField } from "../components/location-field";
 import { Icon } from "../components/ui";
 import { useApp } from "../lib/app";
-import { ada, clock, duration, moment, parseAda, percent, span, toInput } from "../lib/format";
+import { ada, adaUnit, clock, duration, moment, parseAda, percent, span, toInput } from "../lib/format";
 import { bytesIn, decimal, text, webAddress, wholeNumber } from "../lib/input";
 import { go, href } from "../lib/routes";
 import { doorKeys } from "../lib/door";
@@ -149,8 +149,8 @@ function read(form: Form) {
   } else if (form.closes === "custom" && deadline > start + 2 * 366 * DAY) {
     problems.deadline = "That is too long after the event.";
   }
-  if (!isPaid && (deposit === null || deposit < MIN)) problems.deposit = "Enter at least 2 ADA.";
-  if (price === null || (isPaid && price < MIN)) problems.price = "Enter at least 2 ADA.";
+  if (!isPaid && (deposit === null || deposit < MIN)) problems.deposit = `Enter at least 2 ${adaUnit}.`;
+  if (price === null || (isPaid && price < MIN)) problems.price = `Enter at least 2 ${adaUnit}.`;
   if (!(Number.isInteger(capacity) && capacity >= 1 && capacity <= MAX_CAPACITY)) {
     problems.capacity = `Enter 1 to ${MAX_CAPACITY}.`;
   }
@@ -398,7 +398,7 @@ export function CreatePage() {
                 {field("deposit", "Deposit per guest", {
                   input: amount,
                   guard: decimal(),
-                  unit: "ADA",
+                  unit: adaUnit,
                   hint: "Enough that people think twice about not coming.",
                 })}
                 <div className="chips">
@@ -409,13 +409,13 @@ export function CreatePage() {
                       aria-pressed={form.deposit === value}
                       onClick={() => set("deposit", value)}
                     >
-                      {value} ADA
+                      {value} {adaUnit}
                     </button>
                   ))}
                 </div>
               </div>}
               {form.kind === "paid" &&
-                field("price", "Ticket price", { input: amount, guard: decimal(), unit: "ADA", hint: "Yours, once the event is confirmed." })}
+                field("price", "Ticket price", { input: amount, guard: decimal(), unit: adaUnit, hint: "Yours, once the event is confirmed." })}
               {field("capacity", "Guest limit", {
                 input: { inputMode: "numeric" },
                 guard: wholeNumber(),
@@ -502,7 +502,7 @@ export function CreatePage() {
               </p>
               <h3>What publishing costs</h3>
               <p>
-                About 2.5 ADA. Around 2 ADA stays with the event’s record on Cardano for good, and the
+                About 2.5 {adaUnit}. Around 2 {adaUnit} stays with the event’s record on Cardano for good, and the
                 rest is the network fee.
               </p>
             </>
