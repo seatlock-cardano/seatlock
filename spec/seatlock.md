@@ -19,7 +19,8 @@ A seat can end in exactly one of three ways:
 1. **Claimed** at the door: the deposit goes back to the attendee with a badge
    NFT, which proves they came; the ticket price moves to revenue.
 2. **Swept** once the event is confirmed: the seat is forfeited (no-show).
-3. **Refunded** because the event was cancelled or never confirmed: the full
+3. **Refunded** because the event was cancelled or never confirmed, or because
+   the guest gave up their seat at least 24 hours before the event: the full
    amount goes back to the attendee.
 
 For paid events, revenue is **settled** once the event is confirmed: the
@@ -146,9 +147,13 @@ EventDatum {
 The timeline, from the record:
 
 ```
-review_end   = claim_deadline + periods.review     -- guests can report until then (24 hours)
-decision_end = review_end + periods.decision       -- the event must be confirmed by then (7 days)
+unregister_end = event_start - 24 hours              -- guests can give up their seat before then
+review_end     = claim_deadline + periods.review     -- guests can report until then (24 hours)
+decision_end   = review_end + periods.decision       -- the event must be confirmed by then (7 days)
 ```
+
+The 24-hour notice is a constant, not a period: it is the same on every
+network, and a devnet tests it with events more than a day away.
 
 An `EventDatum` is **well-formed** if:
 
@@ -181,6 +186,7 @@ Redeemers:
 | `Report { guest }` | Signed by `guest`; `guest` is in `guests` and not in `reports`; validity range ends at or before `review_end`; `guest` is added to the front of `reports`. |
 | `Confirm` | Anyone; `reports` is empty; validity range starts after `review_end` and ends at or before `decision_end`; the reference inputs hold the badges of at least 60% of `guests` (see [Attendance](#attendance)); `status` becomes `Confirmed`. |
 | `UpdateDetails` | Never, on the record: only on the details UTxO. |
+| `Unregister { guest }` | Signed by `guest`; `guest` is in `guests`; validity range ends before `unregister_end`; `guest` is removed from `guests`, and from `reports` if there. The guest's seat is then malformed (its attendee is not a guest), so anyone can refund it in full: see the vault's `Refund`. |
 | `Decide { approve }` | Signed by the admin. `approve = True`: validity range as for `Confirm`, and `status` becomes `Confirmed`. `approve = False`: at any time, `status` becomes `Cancelled`. |
 
 Every redeemer requires `status = Active` and an output at the same `event`
@@ -364,6 +370,7 @@ the same moment means one of them sends again.
 | Register | event (`Register`), attendee wallet | event script: record with the guest added; vault: exactly `deposit + ticket_price` + `SeatDatum` | |
 | Claim | seat (`Claim`); ref: event | attendee: deposit + badge; vault revenue (paid) | +1 badge |
 | Report | event (`Report`) | event script: record with the report added | |
+| Unregister | event (`Unregister`) | event script: record without the guest; the reason as metadata | |
 | Confirm | event (`Confirm`); ref: badges | event script: `Confirmed` record | |
 | Decide | event (`Decide`) | event script: `Confirmed` or `Cancelled` record | |
 | Sweep | seats (`Sweep`); ref: event, Settings | fee address + organizer (free) or revenue (paid) | |
@@ -473,3 +480,10 @@ touch the record, so it never collides with a registration.
   ADA grows; each guest adds that ADA when they register, and it stays locked
   with the record.
 - Events are capped at 60 guests so that confirming fits in one transaction.
+- **A reason for leaving is public for good.** It travels as metadata of the
+  `Unregister` transaction (label 73285625, `{event_id: {leave: [text]}}`). No
+  validator reads it; the app requires one, up to 200 bytes, and warns guests.
+- Giving up a seat and refunding it are two transactions: the refund reads the
+  record, which the first one changes. Between them, if the guest registered
+  again, the old seat would count as theirs again. The app refuses to register
+  a wallet that still has a seat at the event; the contract does not.

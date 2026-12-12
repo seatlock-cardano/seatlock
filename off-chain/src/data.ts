@@ -78,6 +78,7 @@ export const eventRedeemer = {
   confirm: (): Data => mConStr(4, []),
   decide: (approve: boolean): Data => mConStr(5, [bool(approve)]),
   updateDetails: (): Data => mConStr(6, []),
+  unregister: (guest: string): Data => mConStr(7, [guest]),
 };
 
 function approvalToData(approval: Approval): Data {

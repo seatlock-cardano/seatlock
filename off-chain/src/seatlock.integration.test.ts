@@ -197,7 +197,11 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
 
     // One seat per wallet, and no more than the event takes.
     await expect(alice.seatlock.register(event)).rejects.toThrow(/already has a seat/);
-    await expectRejected(alice.seatlock.register(forge(event, { guests: [] })));
+    // Even past the list, a wallet holding a seat cannot take another (the
+    // chain's own refusal is in the on-chain tests).
+    await expect(alice.seatlock.register(forge(event, { guests: [] }))).rejects.toThrow(
+      /earlier seat/,
+    );
     await expect(admin.seatlock.register(event)).rejects.toThrow(/full/);
     await expectRejected(admin.seatlock.register(forge(event, { capacity: 4 })));
     // A seat must hold what the event charges.
@@ -446,5 +450,57 @@ describe.runIf(canRun)("SeatLock on a devnet", () => {
     expect((await balance(alice.address)) - aliceBefore).toBe(20n * ADA);
     expect((await balance(bob.address)) - bobBefore).toBe(20n * ADA);
     expect(await organizer.seatlock.listRevenue(event)).toEqual([]);
+  }, 600_000);
+
+  it("lets a guest give up their seat a day ahead, saying why, and refunds it", async () => {
+    const DAY = 24 * HOUR;
+    const start = (await now()) + DAY + HOUR;
+    const getEvent = await create({
+      name: "Next week's meetup",
+      deposit: 10n * ADA,
+      eventStart: start,
+      eventEnd: start + HOUR,
+      claimDeadline: start + HOUR,
+    });
+    const aliceSeat = await register(alice, getEvent);
+    await register(bob, getEvent);
+    let event = await getEvent();
+
+    await expect(alice.seatlock.unregister(event, "  ")).rejects.toThrow(/Say why/);
+    await expect(organizer.seatlock.unregister(event, "Not mine")).rejects.toThrow(/no seat/);
+
+    const reason = "My flight was moved, sorry! 🙏";
+    await send(await alice.seatlock.unregister(event, reason));
+    event = await getEvent();
+    expect(event.record.guests).toEqual([bob.keyHash]);
+    expect(await organizer.seatlock.listLeaving(event)).toEqual([
+      expect.objectContaining({ reason }),
+    ]);
+
+    // Her seat no longer counts: she gets it all back, and can come back after.
+    await expect(alice.seatlock.register(event)).rejects.toThrow(/waiting to be refunded/);
+    const before = await balance(alice.address);
+    await send(await bob.seatlock.refund(event, [aliceSeat])); // anyone can send it
+    expect((await balance(alice.address)) - before).toBe(10n * ADA);
+    await register(alice, getEvent);
+    expect((await getEvent()).record.guests.sort()).toEqual([alice.keyHash, bob.keyHash].sort());
+
+    // Less than a day before the event, a guest keeps their seat.
+    const soon = (await now()) + HOUR;
+    const getSoon = await create({
+      name: "Tonight's meetup",
+      deposit: 10n * ADA,
+      eventStart: soon,
+      eventEnd: soon + HOUR,
+      claimDeadline: soon + HOUR,
+    });
+    await register(bob, getSoon);
+    await expect(bob.seatlock.unregister(await getSoon(), "Changed my mind")).rejects.toThrow(
+      /too late/,
+    );
+    // The chain refuses it too, whatever our own checks say.
+    await expectRejected(
+      bob.seatlock.unregister(forge(await getSoon(), { eventStart: soon + 2 * DAY }), "Sneaky"),
+    );
   }, 600_000);
 });

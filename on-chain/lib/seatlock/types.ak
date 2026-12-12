@@ -91,6 +91,9 @@ pub type EventRedeemer {
   Decide { approve: Bool }
   /// Spend the details UTxO, to publish new details.
   UpdateDetails
+  /// A guest gives up their seat, at least a day before the event. The vault
+  /// then refunds it: its attendee is no longer a guest.
+  Unregister { guest: VerificationKeyHash }
 }
 
 pub type VaultDatum {

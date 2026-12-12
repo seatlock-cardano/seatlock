@@ -182,6 +182,45 @@ export function detailsFromMetadata(eventId: string, metadata: unknown): EventDe
   return details;
 }
 
+// ------------------------------------------------------- A guest who leaves
+
+/** The longest reason a guest can give for leaving, in bytes of UTF-8. */
+export const REASON_LIMIT = 200;
+
+/** Text as it reads: hidden characters removed, and trimmed. */
+const plain = (text: string) =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+
+/** What is wrong with a reason for leaving, or null. */
+export function reasonProblem(reason: string): string | null {
+  const text = plain(reason);
+  if (!text) return "Say why you are giving up your seat.";
+  if (bytesIn(text) > REASON_LIMIT) return "That reason is too long.";
+  return null;
+}
+
+/**
+ * A guest's reason for giving up their seat, as the metadata of the
+ * transaction that removes them. It is public for good. No validator reads it.
+ */
+export function leaveToMetadata(eventId: string, reason: string): MetadataValue {
+  return { [eventId]: { leave: pieces(plain(reason)) } };
+}
+
+/** The reason in a transaction's metadata, if it is one for this event. */
+export function leaveFromMetadata(eventId: string, metadata: unknown): string | undefined {
+  const all = metadata as Record<string, unknown> | null | undefined;
+  const value = (typeof all === "object" ? all?.[eventId] : undefined) as
+    | Record<string, unknown>
+    | null
+    | undefined;
+  const raw = typeof value === "object" && value !== null ? value.leave : undefined;
+  const parts = Array.isArray(raw) ? raw : [raw];
+  if (!parts.every((part) => typeof part === "string")) return undefined;
+  const text = plain(parts.join(""));
+  return text && bytesIn(text) <= REASON_LIMIT ? text : undefined;
+}
+
 const isNotFound = (error: unknown) =>
   /\b404\b|not.?found/i.test(
     error instanceof Error ? error.message : (JSON.stringify(error) ?? String(error)),
