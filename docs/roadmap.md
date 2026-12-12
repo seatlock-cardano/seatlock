@@ -64,6 +64,9 @@ Larger pieces, which need new contracts and so a new deployment:
 4. **Large events.** Confirm in batches, to lift the 60-guest limit.
 5. **Several kinds of ticket**, such as early bird or student.
 6. **Deposits in a stablecoin**, which do not move with the price of ADA.
+7. **Events with no deposit**: check-in and badges only, for hosts who want
+   proof of attendance without asking guests to lock anything. Each seat
+   holds at least 2 ADA today, because every output on Cardano must hold some.
 
 Before mainnet: an independent audit of the contracts, and a first release of
 the contracts-library they build on. The [known limitations](../spec/seatlock.md#known-limitations)
