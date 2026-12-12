@@ -15,6 +15,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="spec/seatlock.md">Specification</a> ·
   <a href="docs/pitch.pdf">Pitch</a> ·
+  <a href="https://youtu.be/OtYemRcDA9k">Video</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -110,7 +111,8 @@ The network is set by `CARDANO_NETWORK` in [`.env`](.env), currently `preprod`.
 ## What's next
 
 The [pitch](docs/pitch.pdf) explains the problem, the business model and how
-SeatLock can grow with Cardano. The [roadmap](docs/roadmap.md) compares SeatLock
+SeatLock can grow with Cardano. A [4-minute video](https://youtu.be/OtYemRcDA9k)
+shows how it works and answers common questions. The [roadmap](docs/roadmap.md) compares SeatLock
 with other event apps and lists what we would build next, such as invite-only
 events and reminders.
 
