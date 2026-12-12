@@ -66,13 +66,17 @@ async function connect(): Promise<Chain> {
   const seatlockFor = (wallet?: TxWallet) => new sdk.SeatLock({ ...connection, wallet, deployment });
 
   // Details never change for a given transaction, so ask for each only once.
+  // None at all may only mean that the network service hasn't seen them yet.
   const known = new Map<string, EventDetails>();
   const keyOf = (event: SeatLockEvent) => `${event.eventId}${event.utxo.input.txHash}`;
   const readDetails = async (events: readonly SeatLockEvent[]) => {
     const unknown = events.filter((event) => !known.has(keyOf(event)));
     const found = await seatlockFor().readDetails(unknown);
-    for (const event of unknown) known.set(keyOf(event), found.get(event.eventId) ?? {});
-    return new Map(events.map((event) => [event.eventId, known.get(keyOf(event))!]));
+    for (const event of unknown) {
+      const details = found.get(event.eventId);
+      if (details && Object.keys(details).length > 0) known.set(keyOf(event), details);
+    }
+    return new Map(events.map((event) => [event.eventId, known.get(keyOf(event)) ?? {}]));
   };
   return {
     ...connection,

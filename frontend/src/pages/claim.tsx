@@ -34,7 +34,7 @@ export function ClaimPage(props: { eventId: string; seat: OutRef; approval: Appr
   const { event, seat } = data;
   return (
     <main className="narrow band" tabIndex={-1}>
-      <h1>{claimed || !seat ? "You’re checked in" : "Welcome! You’re approved"}</h1>
+      <h1>{claimed ? "You’re checked in" : seat ? "Welcome! You’re approved" : "This ticket isn’t waiting any more"}</h1>
       {event && seat && !claimed ? (
         <Ticket>
           <small>{event.record.name}</small>
@@ -62,10 +62,10 @@ export function ClaimPage(props: { eventId: string; seat: OutRef; approval: Appr
       ) : (
         <>
           <p className="success">
-            <Check size={32} />
+            {claimed && <Check size={32} />}
             {claimed
               ? `${event ? ada(event.record.deposit) : "Your deposit"} is back in your wallet${approval.mintBadge ? ", with your badge" : ""}. Enjoy the event!`
-              : "This seat has already been used, or refunded."}
+              : "You already checked in with it, or it was refunded. If you only just reserved it, wait a minute and scan again."}
           </p>
           <a className="button" href={href.tickets}>
             My tickets

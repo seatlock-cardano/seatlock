@@ -11,6 +11,9 @@ export function explain(error: unknown): string {
   if (/declin|reject(ed)? by user|user (rejected|cancel)|denied/i.test(text)) {
     return "You declined it in your wallet. Nothing was sent.";
   }
+  if (/account.{0,9}chang/i.test(text)) {
+    return "Your wallet switched to another account. Disconnect it here, then connect again.";
+  }
   switch (code) {
     case "INSUFFICIENT_FUNDS":
       return "Your wallet does not have enough ADA for this and the network fee.";
@@ -28,5 +31,5 @@ export function explain(error: unknown): string {
   if (/failed to fetch|network ?error|ECONNREFUSED|status code 5\d\d/i.test(text)) {
     return "The network service did not answer. Check your connection and try again.";
   }
-  return message || (typeof error === "string" ? error : "Something went wrong. Try again.");
+  return String(message) || (typeof error === "string" ? error : "Something went wrong. Try again.");
 }

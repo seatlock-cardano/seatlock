@@ -73,7 +73,7 @@ export function HomePage() {
           </div>
           <div>
             <h3>The event is cancelled</h3>
-            <p>You get everything back. The organizer can’t keep it.</p>
+            <p>You get everything back, if the organizer cancels it here before it starts.</p>
           </div>
         </div>
         <a href={href.how}>See how it works</a>

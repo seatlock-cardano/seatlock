@@ -316,8 +316,10 @@ must repeat its details, or they are lost.
 
 ## Known limitations (v1)
 
-- An organizer who sells tickets, never runs the event and does not cancel
-  receives no-show money after the deadline. Planned: an organizer bond and a
+- Nothing proves that an event took place. An organizer who never runs it and
+  does not cancel receives the deposits, and any ticket money, after the
+  deadline. An honest one whose event falls through after `event_start` cannot
+  cancel either. Planned: an organizer bond and a
   minimum-attendance rule.
 - Registration is not validated on-chain (Cardano does not run a script when
   funds are locked); malformed seats can only be refunded to their owner.

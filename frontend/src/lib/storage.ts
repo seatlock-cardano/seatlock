@@ -25,3 +25,31 @@ export const storage = {
     }
   },
 };
+
+/** Something being typed, kept until this tab closes. */
+export function draftOf<T>(key: string) {
+  const name = `${PREFIX}${key}`;
+  return {
+    get(): T | null {
+      try {
+        return JSON.parse(sessionStorage.getItem(name) ?? "null") as T | null;
+      } catch {
+        return null;
+      }
+    },
+    set(value: T): void {
+      try {
+        sessionStorage.setItem(name, JSON.stringify(value));
+      } catch {
+        // Not remembered.
+      }
+    },
+    remove(): void {
+      try {
+        sessionStorage.removeItem(name);
+      } catch {
+        // Nothing was stored.
+      }
+    },
+  };
+}

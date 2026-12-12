@@ -162,7 +162,7 @@ export function Spinner() {
 }
 
 export function TxDialog() {
-  const { tx, dismissTx, wallet } = useApp();
+  const { tx, dismissTx, abandonTx, wallet } = useApp();
   if (tx === null) return null;
   const finished = tx.step === "done" || tx.step === "failed";
   const txHash = "txHash" in tx ? tx.txHash : undefined;
@@ -177,11 +177,17 @@ export function TxDialog() {
     ["confirming", "Confirming on Cardano", "Usually under a minute. Keep this page open."],
   ] as const;
   const at = steps.findIndex(([step]) => step === tx.step);
-  const title = tx.step === "failed" ? "That didn’t work" : tx.step === "done" ? "All done" : tx.title;
+  // It may still go through: sending it again could pay twice.
+  const isUnsure = tx.step === "failed" && txHash !== undefined;
+  const title = isUnsure ? "Still waiting for Cardano" : tx.step === "failed" ? "That didn’t work" : tx.step === "done" ? "All done" : tx.title;
   return (
-    <Dialog title={title} onClose={finished ? dismissTx : undefined}>
+    <Dialog title={title} onClose={finished ? dismissTx : tx.step === "signing" ? abandonTx : undefined}>
       {tx.step === "failed" && (
-        <p role="alert">{tx.problem}</p>
+        <p role="alert">
+          {isUnsure
+            ? "It was sent, but we couldn’t see it confirmed. It may still go through, so don’t do it again yet. Wait a few minutes, then check My tickets, Hosting, or the transaction below."
+            : tx.problem}
+        </p>
       )}
       {tx.step === "done" && (
         <p className="success" role="status">
@@ -202,6 +208,11 @@ export function TxDialog() {
             </li>
           ))}
         </ol>
+      )}
+      {tx.step === "signing" && (
+        <button type="button" onClick={abandonTx}>
+          Stop waiting
+        </button>
       )}
       {url && (
         <a className="quiet" href={url} target="_blank" rel="noreferrer">
@@ -377,7 +388,15 @@ export function Qr({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function Copy({ text, children }: { text: string; children: ReactNode }) {
+export function Copy({
+  text,
+  children,
+  className,
+}: {
+  text: string;
+  children: ReactNode;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -387,8 +406,9 @@ export function Copy({ text, children }: { text: string; children: ReactNode }) 
   return (
     <button
       type="button"
+      className={className}
       onClick={() =>
-        navigator.clipboard.writeText(text).then(
+        Promise.resolve(navigator.clipboard?.writeText(text) ?? Promise.reject()).then(
           () => setCopied(true),
           () => prompt("Copy this:", text),
         )

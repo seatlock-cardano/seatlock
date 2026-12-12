@@ -45,7 +45,7 @@ export function DoorPage({ eventId, seat, doorKey }: DoorProps) {
   const [saved, setSaved] = useState(doorKey === undefined);
   useEffect(() => {
     if (doorKey === undefined) return;
-    doorKeys.set(eventId, doorKey);
+    doorKeys.add(eventId, doorKey);
     history.replaceState(null, "", href.door(eventId));
     setSaved(true);
   }, [eventId, doorKey]);

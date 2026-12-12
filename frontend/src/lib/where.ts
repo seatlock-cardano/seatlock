@@ -89,6 +89,10 @@ export function pinAt(where: Where, { lat, lon, name, city, country }: Place): W
 /** Show only the neighborhood, or the exact place again. */
 export function showArea(where: Where, area: boolean): Where {
   const next = { ...where, area };
+  // Only the area was published, so nobody knows the exact place any more.
+  const { pin } = where;
+  const isRough = pin !== null && pin.lat === blur(pin).lat && pin.lon === blur(pin).lon;
+  if (!area && isRough) return { ...next, pin: null, city: "", country: "" };
   // An address the map filled in would give the place away.
   if (!area || where.place !== where.filled || where.place === "") return next;
   const filled = cut(townOf(where), PLACE_LIMIT);

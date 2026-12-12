@@ -4,7 +4,7 @@ import { href } from "../lib/routes";
 const QUESTIONS: [string, string][] = [
   [
     "Who holds my deposit?",
-    "A contract on Cardano. Neither the organizer nor SeatLock can take it while the event is on. If you come, it goes back to you. If the event is cancelled, so does everything you paid.",
+    "A contract on Cardano. Neither the organizer nor SeatLock can take it while the event is on. If you come, it goes back to you. If the organizer cancels the event on SeatLock before it starts, so does everything you paid.",
   ],
   [
     "What if I’m late, or my phone dies?",
@@ -20,7 +20,7 @@ const QUESTIONS: [string, string][] = [
   ],
   [
     "Can I trust the organizer?",
-    "SeatLock doesn’t check who organizers are. At a paid event, the organizer is paid only after it ends, but someone who never holds it could still keep the ticket money. Only book with people you trust.",
+    "SeatLock doesn’t check who organizers are, and can’t tell if an event really happened. An organizer who never holds it, and never cancels it on SeatLock, gets the deposits and the ticket money of everyone they didn’t check in. Only book with people you trust. Better protection is the next thing we’re working on.",
   ],
   [
     "What can other people see?",

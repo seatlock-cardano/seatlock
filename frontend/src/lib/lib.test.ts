@@ -1,6 +1,7 @@
-import type { EventDetails } from "seatlock-off-chain";
+import { type EventDetails, newScannerKey } from "seatlock-off-chain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { doorKeys } from "./door";
 import { calendarFile, fileName } from "./calendar";
 import { explain } from "./errors";
 import { ada, duration, parseAda, plural, soon } from "./format";
@@ -152,14 +153,14 @@ describe("calendar files", () => {
 
   it("are valid, whatever the event is called", () => {
     vi.stubGlobal("location", { origin: "https://seatlock.example", pathname: "/" });
-    const name = "Talks, food; and more\nEND:VEVENT";
+    const name = "Talks, food; and\\or more\nEND:VEVENT";
     const event = {
       eventId,
       record: { name, eventStart: Date.UTC(2026, 11, 14, 11), eventEnd: Date.UTC(2026, 11, 14, 14) },
     } as unknown as Parameters<typeof calendarFile>[0];
     const file = calendarFile(event, { place: "Hall ☕ ".repeat(30) });
     expect(file).toContain("DTSTART:20261214T110000Z\r\n");
-    expect(file).toContain("SUMMARY:Talks\\, food\\; and more\\nEND:VEVENT\r\n");
+    expect(file).toContain("SUMMARY:Talks\\, food\\; and\\\\or more\\nEND:VEVENT\r\n");
     expect(file.match(/^END:VEVENT\r$/gm)).toHaveLength(1);
     for (const line of file.split("\r\n")) {
       expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
@@ -169,6 +170,29 @@ describe("calendar files", () => {
   it("have a safe name", () => {
     expect(fileName("Kampala: Meet-up #2!")).toBe("kampala-meet-up-2");
     expect(fileName("☕")).toBe("event");
+  });
+});
+
+describe("door keys", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("are never lost when a replacement doesn't reach the chain", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+    });
+    const keys = [1, 2, 3].map(() => newScannerKey());
+    const has = (n: number) =>
+      doorKeys.for({ eventId, record: { scannerKey: keys[n]!.publicKey } } as never) ===
+      keys[n]!.secretKey;
+    // As saved by the version before this one.
+    kept.set(`seatlock:door:${eventId}`, keys[0]!.secretKey);
+    kept.set(`seatlock:door-next:${eventId}`, keys[1]!.secretKey);
+    expect([0, 1, 2].map(has)).toEqual([true, true, false]);
+    doorKeys.add(eventId, keys[2]!.secretKey);
+    doorKeys.add(eventId, "not a key");
+    expect([0, 1, 2].map(has)).toEqual([true, true, true]);
   });
 });
 
@@ -219,6 +243,9 @@ describe("places", () => {
     expect(place).toBe("Kampala, Uganda");
     expect(location).toEqual({ ...blur(kampala), approximate: true });
     expect(location).not.toMatchObject(kampala);
+    // An area is never turned into an exact place it isn't.
+    const again = whereOf({ place: "Kampala", location });
+    expect(showArea(again, false).pin).toBeNull();
   });
 
   it("goes both ways between a form and an event", () => {
