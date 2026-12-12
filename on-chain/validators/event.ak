@@ -10,12 +10,12 @@ use cardano/transaction.{
 use seatlock/event_record
 use seatlock/fixtures.{
   ada, admin_key, attendee_key, badge_input, deadline, end, event_id,
-  event_input, free_event, inline, organizer_key, paid_event, pay, ref, start,
-  stranger_key, tx_at, vault_hash, with_guests, with_status,
+  event_input, free_event, inline, organizer_key, paid_event, pay, periods, ref,
+  start, stranger_key, tx_at, vault_hash, with_guests, with_status,
 }
 use seatlock/types.{
   Active, Cancel, Cancelled, Confirm, Confirmed, Decide, EventDatum,
-  EventRedeemer, InfoDatum, Register, Report, SeatDatum, UpdateDetails,
+  EventRedeemer, InfoDatum, Periods, Register, Report, SeatDatum, UpdateDetails,
   UpdateScanner,
 }
 use seatlock/validity
@@ -25,7 +25,11 @@ use seatlock/validity
 ///
 /// `vault` holds the seats and mints the badges. `admin` decides events that
 /// cannot confirm themselves.
-validator event(vault: ScriptHash, admin: VerificationKeyHash) {
+validator event(
+  vault: ScriptHash,
+  admin: VerificationKeyHash,
+  periods: Periods,
+) {
   spend(
     datum: Option<Data>,
     redeemer: EventRedeemer,
@@ -36,7 +40,7 @@ validator event(vault: ScriptHash, admin: VerificationKeyHash) {
     let own = resolve_input(tx.inputs, own_ref)
     let signed = fn(key) { list.has(tx.extra_signatories, key) }
     if data is record: EventDatum {
-      spend_record(record, redeemer, own, vault, admin, signed, tx)
+      spend_record(record, redeemer, own, vault, admin, periods, signed, tx)
     } else {
       // The details UTxO: only its organizer can move it, and it stays here.
       expect info: InfoDatum = data
@@ -59,6 +63,7 @@ fn spend_record(
   own: Output,
   vault: ScriptHash,
   admin: VerificationKeyHash,
+  periods: Periods,
   signed: fn(VerificationKeyHash) -> Bool,
   tx: Transaction,
 ) -> Bool {
@@ -90,7 +95,7 @@ fn spend_record(
           signed(guest),
           list.has(record.guests, guest),
           !list.has(record.reports, guest),
-          last() <= event_record.review_end(record),
+          last() <= event_record.review_end(record, periods),
         }
       EventDatum { ..record, reports: [guest, ..record.reports] }
     }
@@ -98,7 +103,7 @@ fn spend_record(
       let event_id = own_event_id(own)
       expect and {
           record.reports == [],
-          is_decision_time(record, first(), last()),
+          is_decision_time(record, periods, first(), last()),
           event_record.has_attendance(
             event_record.attendance(
               event_id,
@@ -114,7 +119,7 @@ fn spend_record(
     Decide { approve } -> {
       expect signed(admin)
       if approve {
-        expect is_decision_time(record, first(), last())
+        expect is_decision_time(record, periods, first(), last())
         EventDatum { ..record, status: Confirmed }
       } else {
         EventDatum { ..record, status: Cancelled }
@@ -145,10 +150,16 @@ fn keeps(outputs: List<Output>, own: Output, datum: Data) -> Bool {
 }
 
 /// After the review period, and before refunds open.
-fn is_decision_time(record: EventDatum, first: Int, last: Int) -> Bool {
-  first > event_record.review_end(record) && last <= event_record.decision_end(
-    record,
-  )
+fn is_decision_time(
+  record: EventDatum,
+  periods: Periods,
+  first: Int,
+  last: Int,
+) -> Bool {
+  and {
+    first > event_record.review_end(record, periods),
+    last <= event_record.decision_end(record, periods),
+  }
 }
 
 /// The event id: the policy of the Event NFT this record holds.
@@ -219,7 +230,7 @@ fn update_tx(before: EventDatum, after: EventDatum) -> Transaction {
 
 fn run(before: EventDatum, redeemer: EventRedeemer, tx: Transaction) -> Bool {
   let datum: Data = before
-  event.spend(vault_hash, admin_key, Some(datum), redeemer, ref(1), tx)
+  event.spend(vault_hash, admin_key, periods, Some(datum), redeemer, ref(1), tx)
 }
 
 fn cancel_tx() -> Transaction {
@@ -659,7 +670,7 @@ fn reported(record: EventDatum, guests: List<VerificationKeyHash>) -> EventDatum
 
 fn report_tx() -> Transaction {
   Transaction {
-    ..tx_at(interval.between(0, event_record.review_end(free_event()))),
+    ..tx_at(interval.between(0, event_record.review_end(free_event(), periods))),
     inputs: [event_input(free_event())],
     outputs: [record_output(reported(free_event(), [attendee_key]))],
     extra_signatories: [attendee_key],
@@ -709,7 +720,7 @@ test fail_report_after_review() fail {
       ..report_tx(),
       validity_range: interval.between(
         0,
-        event_record.review_end(free_event()) + 1,
+        event_record.review_end(free_event(), periods) + 1,
       ),
     },
   )
@@ -743,8 +754,8 @@ fn confirm_tx(record: EventDatum, badges: List<Input>) -> Transaction {
   Transaction {
     ..tx_at(
       interval.between(
-        event_record.review_end(record) + 1,
-        event_record.decision_end(record),
+        event_record.review_end(record, periods) + 1,
+        event_record.decision_end(record, periods),
       ),
     ),
     inputs: [event_input(record)],
@@ -857,8 +868,8 @@ test fail_confirm_during_review() fail {
     Transaction {
       ..confirm_tx(five(), [badge_input(0, five_guests())]),
       validity_range: interval.between(
-        event_record.review_end(five()),
-        event_record.decision_end(five()),
+        event_record.review_end(five(), periods),
+        event_record.decision_end(five(), periods),
       ),
     },
   )
@@ -870,8 +881,8 @@ test fail_confirm_after_decision_time() fail {
     Transaction {
       ..confirm_tx(five(), [badge_input(0, five_guests())]),
       validity_range: interval.between(
-        event_record.review_end(five()) + 1,
-        event_record.decision_end(five()) + 1,
+        event_record.review_end(five(), periods) + 1,
+        event_record.decision_end(five(), periods) + 1,
       ),
     },
   )
@@ -882,7 +893,9 @@ test fail_confirm_without_time_limit() fail {
     five(),
     Transaction {
       ..confirm_tx(five(), [badge_input(0, five_guests())]),
-      validity_range: interval.after(event_record.review_end(five()) + 1),
+      validity_range: interval.after(
+        event_record.review_end(five(), periods) + 1,
+      ),
     },
   )
 }
@@ -994,7 +1007,9 @@ test fail_approve_after_decision_time() fail {
     True,
     Transaction {
       ..decide_tx(five(), True),
-      validity_range: interval.after(event_record.decision_end(five()) + 1),
+      validity_range: interval.after(
+        event_record.decision_end(five(), periods) + 1,
+      ),
     },
   )
 }
@@ -1044,7 +1059,7 @@ fn details_tx() -> Transaction {
 
 fn update_details(redeemer: EventRedeemer, tx: Transaction) -> Bool {
   let datum: Data = InfoDatum { organizer: organizer_key }
-  event.spend(vault_hash, admin_key, Some(datum), redeemer, ref(2), tx)
+  event.spend(vault_hash, admin_key, periods, Some(datum), redeemer, ref(2), tx)
 }
 
 test update_details_any_time() {

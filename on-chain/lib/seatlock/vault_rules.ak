@@ -13,7 +13,7 @@ use contracts_library/vesting/types.{VestedAsset, VestingDatum} as vesting
 use seatlock/event_record
 use seatlock/types.{
   Active, Approval, AtDoor, Cancelled, Confirmed, EventDatum, EventId, ForSeat,
-  RevenueDatum, Time, VaultDatum,
+  Periods, RevenueDatum, Time, VaultDatum,
 }
 use seatlock/validity
 
@@ -81,12 +81,17 @@ pub fn share(amount: Lovelace, bps: Int) -> Lovelace {
 
 /// Whether the seats and ticket money of an event go back to their attendees:
 /// it was cancelled, or it was never confirmed in time.
-pub fn is_refundable(event: EventDatum, tx: Transaction) -> Bool {
+pub fn is_refundable(
+  event: EventDatum,
+  periods: Periods,
+  tx: Transaction,
+) -> Bool {
   when event.status is {
     Cancelled -> True
     Active ->
       validity.first_instant(tx.validity_range) > event_record.decision_end(
         event,
+        periods,
       )
     Confirmed -> False
   }
@@ -186,9 +191,14 @@ pub fn can_sweep(
 
 /// Return a seat to its attendee. Anyone can submit this, and it is never
 /// paused.
-pub fn can_refund(seat: Seat, event: EventDatum, tx: Transaction) -> Bool {
+pub fn can_refund(
+  seat: Seat,
+  event: EventDatum,
+  periods: Periods,
+  tx: Transaction,
+) -> Bool {
   and {
-    !is_well_formed(seat, event) || is_refundable(event, tx),
+    !is_well_formed(seat, event) || is_refundable(event, periods, tx),
     returns(seat, tx),
   }
 }
@@ -198,9 +208,10 @@ pub fn can_refund(seat: Seat, event: EventDatum, tx: Transaction) -> Bool {
 pub fn can_refund_revenue(
   seat: Seat,
   event: EventDatum,
+  periods: Periods,
   tx: Transaction,
 ) -> Bool {
-  is_refundable(event, tx) && returns(seat, tx)
+  is_refundable(event, periods, tx) && returns(seat, tx)
 }
 
 /// Everything the UTxO holds goes back to its attendee, unless they signed and

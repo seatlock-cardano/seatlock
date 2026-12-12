@@ -24,6 +24,14 @@ pub type EventStatus {
   Confirmed
 }
 
+/// How long guests can report a problem after check-in closes, and how long
+/// the admin then has to decide, in milliseconds. Fixed when SeatLock is
+/// deployed: 24 hours and 7 days on public networks.
+pub type Periods {
+  review: Int,
+  decision: Int,
+}
+
 /// The public record of an event, held at the `event` script.
 pub type EventDatum {
   /// The output spent to create the event. Deriving the event id from it proves

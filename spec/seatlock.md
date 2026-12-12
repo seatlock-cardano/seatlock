@@ -10,7 +10,8 @@ the attendee's key joins the event's guest list. One wallet, one seat.
 **No proof, no money.** The organizer receives nothing until the event is
 **confirmed**. It confirms itself when, 24 hours after check-in closes, at
 least 60% of the registered guests hold their attendance badge and no guest
-has reported a problem. Otherwise the admin decides within 7 days. An event
+has reported a problem. Otherwise the admin decides within 7 days. (These two
+periods are fixed per deployment, see [Periods](#periods).) An event
 that is cancelled, rejected or never confirmed in time refunds everyone.
 
 A seat can end in exactly one of three ways:
@@ -73,10 +74,10 @@ attendee who showed up their deposit.
 Scripts are compiled in this order, each one using only hashes that are already
 known:
 
-1. `vault`: takes the fee address, the Settings NFT and the linear vesting
-   script hash.
-2. `event`: takes the `vault` script hash (which is also the badge policy) and
-   the admin's key hash.
+1. `vault`: takes the fee address, the Settings NFT, the linear vesting
+   script hash and the periods.
+2. `event`: takes the `vault` script hash (which is also the badge policy),
+   the admin's key hash and the periods.
 3. `event_nft`: takes the `event` script hash and a seed, so each event has its
    own policy.
 
@@ -84,6 +85,23 @@ The badge policy and the vault are **one script** with a spending and a minting
 handler, because each must recognize the other: as separate scripts, each would
 need the other's hash as a parameter. The vault reads the badge policy id from
 its own script address.
+
+### Periods
+
+```
+Periods {
+  review: Int,     -- ms after claim_deadline during which guests can report
+  decision: Int,   -- ms after that during which the event can be confirmed
+}
+```
+
+Both `vault` and `event` take the same `Periods`, so every event of one
+deployment follows the same timeline. Public networks use 24 hours and 7 days
+(`event_record.public_periods`). A local devnet deploys shorter ones (60 s and
+120 s from the CLI, 20 s and 30 s in the integration test), so the whole
+timeline can be exercised in minutes. The deployment file records the periods
+it was compiled with; off-chain code must use the same ones, or its addresses
+will not match.
 
 ### `event_nft` (minting policy, one-shot)
 
@@ -98,7 +116,7 @@ Parameters: `event_script: ScriptHash`, `seed: OutputReference`.
 
 ### `event` (spending validator)
 
-Parameters: `vault: ScriptHash`, `admin: VerificationKeyHash`.
+Parameters: `vault: ScriptHash`, `admin: VerificationKeyHash`, `periods: Periods`.
 
 Datum:
 
@@ -128,8 +146,8 @@ EventDatum {
 The timeline, from the record:
 
 ```
-review_end   = claim_deadline + 24 hours   -- guests can report until then
-decision_end = review_end + 7 days         -- the event must be confirmed by then
+review_end   = claim_deadline + periods.review     -- guests can report until then (24 hours)
+decision_end = review_end + periods.decision       -- the event must be confirmed by then (7 days)
 ```
 
 An `EventDatum` is **well-formed** if:
@@ -195,7 +213,8 @@ minimum ADA stays locked.
 ### `vault` (spending validator and badge policy)
 
 Parameters: `fee_address: Address`, `settings_policy: PolicyId`,
-`settings_token_name: AssetName`, `vesting_script: ScriptHash`.
+`settings_token_name: AssetName`, `vesting_script: ScriptHash`,
+`periods: Periods`.
 
 #### Spending
 
@@ -296,7 +315,7 @@ signature     e21cc6d16255a5629c34895cc8de0dd5dc69fd7bf7f62437449f73c0b0eb28b2
 
 #### Door message
 
-A door screen signs exactly these 60 bytes, joined in this order, and shows a
+A door screen signs exactly these 40 bytes, joined in this order, and shows a
 new code every 15 seconds:
 
 | Field | Bytes |
@@ -317,6 +336,12 @@ signature  346faf2f550c5df3747dbb92df42492eab28b1fb130e7733068456ec1bbed868
 A code stays valid on chain for 2 minutes, though the screen changes every 15
 seconds: Cardano makes a block about every 20 seconds, and the guest needs
 time to sign.
+
+The screen dates each code 30 seconds in the past. A transaction's validity
+range can only start at a slot that a node already considers reached, and a
+guest's phone or the node may run a little behind the screen's clock: a code
+dated "now" could be refused as coming from the future. So a code is usable
+for about 90 seconds after it appears.
 
 #### Minting (badge policy)
 

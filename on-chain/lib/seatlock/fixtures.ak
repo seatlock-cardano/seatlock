@@ -126,8 +126,8 @@ pub fn with_guests(
   EventDatum { ..event, guests }
 }
 
-/// The first moment an event can be confirmed.
-pub const review_over = deadline + 86_400_001
+/// The periods the tests deploy with: the public ones.
+pub const periods = event_record.public_periods
 
 pub fn with_status(event: EventDatum, status: EventStatus) -> EventDatum {
   EventDatum { ..event, status }

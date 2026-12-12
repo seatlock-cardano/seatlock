@@ -8,7 +8,7 @@ use aiken/primitive/bytearray
 use cardano/address.{Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId}
 use cardano/transaction.{InlineDatum, Input}
-use seatlock/types.{Active, EventDatum, EventId, Time}
+use seatlock/types.{Active, EventDatum, EventId, Periods, Time}
 
 /// The asset name of every Event NFT. The policy id tells events apart.
 pub const token_name = "event"
@@ -31,12 +31,10 @@ pub const max_capacity = 60
 /// itself: 60%.
 pub const attendance_bps = 6_000
 
-/// How long after check-in closes guests can report a problem: 24 hours.
-pub const review_period = 86_400_000
-
-/// How long the admin has to decide, after the review period: 7 days. Past it,
-/// an event that is still not confirmed refunds everyone.
-pub const decision_period = 604_800_000
+/// The periods on public networks: guests can report for 24 hours after
+/// check-in closes, then the admin has 7 days to decide. Past that, an event
+/// that is still not confirmed refunds everyone.
+pub const public_periods = Periods { review: 86_400_000, decision: 604_800_000 }
 
 pub fn has_event_nft(value: Assets, event_id: PolicyId) -> Bool {
   assets.quantity_of(value, event_id, token_name) == 1
@@ -97,14 +95,14 @@ fn is_bps(value: Int) -> Bool {
 // ------------------------------------------------------------------- Timeline
 
 /// The last moment guests can report a problem.
-pub fn review_end(event: EventDatum) -> Time {
-  event.claim_deadline + review_period
+pub fn review_end(event: EventDatum, periods: Periods) -> Time {
+  event.claim_deadline + periods.review
 }
 
 /// The last moment the event can be confirmed. After it, an event that is still
 /// `Active` refunds everyone.
-pub fn decision_end(event: EventDatum) -> Time {
-  review_end(event) + decision_period
+pub fn decision_end(event: EventDatum, periods: Periods) -> Time {
+  review_end(event, periods) + periods.decision
 }
 
 // --------------------------------------------------------------------- Badges

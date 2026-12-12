@@ -17,13 +17,13 @@ use seatlock/fixtures.{
   ada, approval_with_badge, approval_without_badge, attendee, attendee_key,
   beneficiary_key, deadline, door_signature, door_time, during_check_in, end,
   event_id, event_input, free_event, inline, organizer_key, other_event_id,
-  paid_event, pay, platform_key, ref, revenue_input, revenue_output, seat_input,
-  seat_ref, settle_delay, start, stranger_key, tx_at, vault_hash,
+  paid_event, pay, periods, platform_key, ref, revenue_input, revenue_output,
+  seat_input, seat_ref, settle_delay, start, stranger_key, tx_at, vault_hash,
   vesting_duration, vesting_hash, with_guests, with_status,
 }
 use seatlock/types.{
-  AtDoor, Cancelled, Claim, Confirmed, EventDatum, ForSeat, Refund, RevenueDatum,
-  SeatDatum, Settle, Sweep, VaultDatum, VaultRedeemer,
+  AtDoor, Cancelled, Claim, Confirmed, EventDatum, ForSeat, Periods, Refund,
+  RevenueDatum, SeatDatum, Settle, Sweep, VaultDatum, VaultRedeemer,
 }
 use seatlock/vault_rules.{
   Seat, approval_message, can_claim, can_refund, can_refund_revenue, can_settle,
@@ -37,6 +37,7 @@ validator vault(
   settings_policy: PolicyId,
   settings_token_name: AssetName,
   vesting_script: ScriptHash,
+  periods: Periods,
 ) {
   spend(
     datum: Option<VaultDatum>,
@@ -63,7 +64,7 @@ validator vault(
           Claim { approval } -> can_claim(seat, event, own_hash, approval, tx)
           Sweep ->
             is_live() && can_sweep(seat, event, own_hash, fee_address, tx)
-          Refund -> can_refund(seat, event, tx)
+          Refund -> can_refund(seat, event, periods, tx)
           Settle -> False
         }
       }
@@ -83,6 +84,7 @@ validator vault(
             can_refund_revenue(
               Seat { reference: own_ref, output: own, event_id, attendee },
               event,
+              periods,
               tx,
             )
           _ -> False
@@ -149,6 +151,7 @@ fn run(
     test_settings_policy,
     test_settings_token_name,
     vesting_hash,
+    periods,
     Some(datum),
     redeemer,
     own_ref,
@@ -162,6 +165,7 @@ fn run_mint(tx: Transaction) -> Bool {
     test_settings_policy,
     test_settings_token_name,
     vesting_hash,
+    periods,
     Void,
     vault_hash,
     tx,
@@ -882,7 +886,7 @@ test refund_unregistered_seat() {
 }
 
 fn too_late() -> transaction.ValidityRange {
-  interval.after(event_record.decision_end(paid_event()) + 1)
+  interval.after(event_record.decision_end(paid_event(), periods) + 1)
 }
 
 test refund_never_confirmed() {
@@ -898,7 +902,7 @@ test fail_refund_before_decision_end() fail {
   refund(
     at_time(
       with_references(refund_tx(), [event_input(paid_event())]),
-      interval.after(event_record.decision_end(paid_event())),
+      interval.after(event_record.decision_end(paid_event(), periods)),
     ),
   )
 }
