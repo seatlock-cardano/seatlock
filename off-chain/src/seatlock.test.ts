@@ -2,8 +2,8 @@ import { type UTxO, serializeData } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
 import { hasBundledBlueprint } from "./blueprint.js";
-import { eventToData } from "./data.js";
-import { EVENT_TOKEN_NAME, eventIdOf } from "./scripts.js";
+import { eventToData, infoToData } from "./data.js";
+import { EVENT_TOKEN_NAME, INFO_TOKEN_NAME } from "./scripts.js";
 import { SeatLock } from "./seatlock.js";
 import type { ChainProvider, EventRecord } from "./types.js";
 
@@ -24,6 +24,9 @@ const RECORD: EventRecord = {
   revenueFeeBps: 200,
   settleDelay: 0,
   vestingDuration: 1,
+  capacity: 60,
+  guests: [],
+  reports: [],
   status: "active",
 };
 
@@ -51,19 +54,39 @@ const eventUtxo = (policyId: string, plutusData?: string): UTxO => ({
   },
 });
 
+const infoUtxo = (policyId: string, organizer = RECORD.organizer): UTxO => ({
+  input: { txHash: "ee".repeat(32), outputIndex: 1 },
+  output: {
+    address: "",
+    amount: [
+      { unit: "lovelace", quantity: "2000000" },
+      { unit: policyId + INFO_TOKEN_NAME, quantity: "1" },
+    ],
+    plutusData: serializeData(infoToData(organizer), "Mesh"),
+  },
+});
+
 describe.runIf(hasBundledBlueprint())("finding events", () => {
-  it("returns a genuine one", async () => {
-    const eventId = eventIdOf(SEED);
-    const seatlock = seatlockSeeing([eventUtxo(eventId)]);
-    expect(await seatlock.getEvent(eventId)).toMatchObject({ eventId, record: RECORD });
+  it("returns a genuine one, with its details UTxO", async () => {
+    const eventId = seatlockSeeing([]).eventIdOf(SEED);
+    const info = infoUtxo(eventId);
+    const seatlock = seatlockSeeing([eventUtxo(eventId), info, infoUtxo(FORGED_ID)]);
+    expect(await seatlock.getEvent(eventId)).toMatchObject({ eventId, record: RECORD, info });
     expect(await seatlock.listEvents()).toHaveLength(1);
   });
 
   it("ignores a forged one, and one that cannot be read", async () => {
     const seatlock = seatlockSeeing([eventUtxo(FORGED_ID), eventUtxo(FORGED_ID, "00")]);
     expect(await seatlock.getEvent(FORGED_ID)).toBeNull();
-    expect(await seatlock.getEvent(eventIdOf(SEED))).toBeNull();
+    expect(await seatlock.getEvent(seatlock.eventIdOf(SEED))).toBeNull();
     expect(await seatlock.listEvents()).toEqual([]);
+  });
+
+  it("does not take details from a forged details UTxO", async () => {
+    const eventId = seatlockSeeing([]).eventIdOf(SEED);
+    const forged = infoUtxo(FORGED_ID);
+    const seatlock = seatlockSeeing([eventUtxo(eventId), forged]);
+    expect(await seatlock.getEvent(eventId)).toMatchObject({ eventId, info: null });
   });
 
   it("ignores an id that is not one", async () => {

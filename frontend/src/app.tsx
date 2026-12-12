@@ -15,6 +15,8 @@ const HostingPage = lazy(() => import("./pages/hosting").then((m) => ({ default:
 const HowPage = lazy(() => import("./pages/how").then((m) => ({ default: m.HowPage })));
 const ManagePage = lazy(() => import("./pages/manage").then((m) => ({ default: m.ManagePage })));
 const TicketsPage = lazy(() => import("./pages/tickets").then((m) => ({ default: m.TicketsPage })));
+const ScreenPage = lazy(() => import("./pages/door").then((m) => ({ default: m.ScreenPage })));
+const AdminPage = lazy(() => import("./pages/admin").then((m) => ({ default: m.AdminPage })));
 
 const TITLES: Partial<Record<Route["page"], string>> = {
   create: "Create an event",
@@ -24,6 +26,8 @@ const TITLES: Partial<Record<Route["page"], string>> = {
   door: "Door",
   claim: "Check in",
   manage: "Manage event",
+  screen: "Door screen",
+  admin: "Admin",
 };
 
 function Page({ route, hash }: { route: Route; hash: string }) {
@@ -46,6 +50,10 @@ function Page({ route, hash }: { route: Route; hash: string }) {
       return <DoorPage key={hash} {...route} />;
     case "claim":
       return <ClaimPage key={hash} {...route} />;
+    case "screen":
+      return <ScreenPage key={route.eventId} eventId={route.eventId} />;
+    case "admin":
+      return <AdminPage />;
     case "missing":
       return (
         <main className="band narrow">

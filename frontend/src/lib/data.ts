@@ -5,19 +5,17 @@ import type { Wallet } from "./wallet";
 
 // What the pages load.
 
-/** An event as a list shows it. */
+/** An event as a list shows it. `taken`: its registered guests. */
 export type EventSummary = { event: SeatLockEvent; details: EventDetails; taken: number };
 
 export async function loadSummaries(chain: Chain): Promise<EventSummary[]> {
   const seatlock = chain.seatlockFor();
-  const [events, seats] = await Promise.all([seatlock.listEvents(), seatlock.listAllSeats()]);
+  const events = await seatlock.listEvents();
   const details = await chain.readDetails(events);
   return events.map((event) => ({
     event,
     details: details.get(event.eventId) ?? {},
-    taken: seats.filter(
-      (seat) => seat.eventId === event.eventId && chain.sdk.isWellFormed(seat, event.record),
-    ).length,
+    taken: event.record.guests.length,
   }));
 }
 

@@ -4,15 +4,15 @@ import { href } from "../lib/routes";
 const QUESTIONS: [string, string][] = [
   [
     "Who holds my deposit?",
-    "A contract on Cardano. Neither the organizer nor SeatLock can take it while the event is on. If you come, it goes back to you. If the organizer cancels the event on SeatLock before it starts, so does everything you paid.",
+    "A contract on Cardano. Neither the organizer nor SeatLock can take it. If you come, it goes back to you. If the event is cancelled, or never confirmed, so does everything you paid.",
   ],
   [
     "What if I’m late, or my phone dies?",
-    "You can check in until the closing time on the event’s page. Door staff can find your seat by wallet address and check you in from their own device.",
+    "You can check in until the closing time on the event’s page. Door staff can find your seat by wallet address, or you can scan the door’s screen and confirm with your wallet.",
   ],
   [
     "Can I change my mind?",
-    "Not yet. Once you reserve, you get your deposit back by coming, or if the event is cancelled. Cancelling a reservation is on our list.",
+    "Not yet. Once you reserve, you get your money back by coming (at free events), or if the event is cancelled or never confirmed. Cancelling a reservation is on our list.",
   ],
   [
     "What does SeatLock charge?",
@@ -20,7 +20,15 @@ const QUESTIONS: [string, string][] = [
   ],
   [
     "Can I trust the organizer?",
-    "SeatLock doesn’t check who organizers are, and can’t tell if an event really happened. An organizer who never holds it, and never cancels it on SeatLock, gets the deposits and the ticket money of everyone they didn’t check in. Only book with people you trust. Better protection is the next thing we’re working on.",
+    "SeatLock doesn’t check who organizers are, so book events from people you trust. It does protect you: no proof, no money. An organizer is paid only a day after check-in closes, if no guest reported a problem and at least 60% of guests checked in. Otherwise the SeatLock admin decides, and if nobody decides within a week, everyone gets their money back.",
+  ],
+  [
+    "What can’t SeatLock prevent?",
+    "An organizer could register friends’ wallets and check them in to reach 60%. One seat per wallet makes that cost more, not impossible. The admin can approve or reject an event, but can never take the money. These limits are open, and we welcome ideas to close them.",
+  ],
+  [
+    "How do I report a problem?",
+    "On the event’s page, until a day after check-in closes. Your report is public on Cardano, and stops the organizer being paid until the admin decides.",
   ],
   [
     "What can other people see?",
@@ -32,15 +40,17 @@ const QUESTIONS: [string, string][] = [
   ],
   [
     "What is the badge?",
-    "A token in your wallet that proves you were there. It’s made when you check in, one per guest.",
+    "A token in your wallet that proves you were there. It’s made when you check in, one per guest. It shows the SeatLock logo, or the event’s picture if the organizer chose it. Badges are also how the event proves it happened.",
   ],
 ];
 
 const PLANS: [string, string][] = [
   ["Invite-only events", "Approve each guest before they can reserve, with a waitlist when it’s full."],
   ["Cancel your reservation", "Get all or part of your deposit back if you tell the organizer in time."],
-  ["Reminders", "An email or message before the event, so nobody forgets."],
-  ["Protection at paid events", "An organizer’s bond, so a no-show organizer can’t keep ticket money."],
+  ["Reminders and feedback", "An optional email, for a reminder before the event and feedback after."],
+  ["Organizer bonds", "An organizer stakes ADA they lose if the event didn’t happen."],
+  ["A wider panel of judges", "Several people, not one admin, decide the events that can’t prove themselves."],
+  ["Picture uploads", "Upload an event picture instead of pasting a link."],
   ["Several kinds of ticket", "Early bird, VIP and student prices at one event."],
   ["Stablecoin prices", "Set a deposit that doesn’t move with the price of ADA."],
   ["Organizer pages", "A profile with past events, so guests know who they’re booking with."],
@@ -60,14 +70,14 @@ export function HowPage() {
           <h2>If you’re going</h2>
           <ol className="numbered">
             <li>
-              <strong>Reserve.</strong> Pick an event and pay the deposit from your wallet.
+              <strong>Reserve.</strong> Pick an event and pay from your wallet: a deposit, or a ticket.
             </li>
             <li>
               <strong>Come.</strong> Show the QR code on your ticket at the door.
             </li>
             <li>
-              <strong>Get it back.</strong> Scan the code the door shows you. Your deposit returns with a
-              badge.
+              <strong>Check in.</strong> Scan the code the door shows you, and confirm with your wallet.
+              You get a badge, and your deposit back.
             </li>
           </ol>
           <a className="button primary" href={href.home}>
@@ -78,13 +88,18 @@ export function HowPage() {
           <h2>If you’re hosting</h2>
           <ol className="numbered">
             <li>
-              <strong>Create.</strong> Set the date and the deposit. You can charge for tickets too.
+              <strong>Create.</strong> Set the date, the guest limit, and a deposit or a ticket price.
             </li>
             <li>
               <strong>Share.</strong> Send your guests the link.
             </li>
             <li>
-              <strong>Scan.</strong> Any phone or laptop with a camera can check people in.
+              <strong>Scan.</strong> Any phone or laptop with a camera can check people in. Or show the
+              door screen, and guests check themselves in.
+            </li>
+            <li>
+              <strong>Get paid.</strong> A day after check-in closes, if 60% came and nobody reported
+              a problem.
             </li>
           </ol>
           <a className="button primary" href={href.create}>

@@ -1,6 +1,8 @@
 //// Test data: one free and one paid event, and one seat. Each validator's tests
 //// build a valid transaction from these and then change one thing.
 
+use aiken/collection/list
+use aiken/crypto.{VerificationKeyHash}
 use aiken/interval
 use cardano/address.{
   Address, VerificationKey, from_script, from_verification_key,
@@ -36,6 +38,12 @@ pub const approval_with_badge =
 pub const approval_without_badge =
   #"052573d7ffa3ec65e5ba00674e618d52e1c6430b839c431cbba3acfc3c31725ebd50364ee033986f86660f88ded7b2595d2d3533844d1f0d5381d396a805ff07"
 
+/// A door code made at `door_time` by the spec's scanner key.
+pub const door_time = 1_060_000
+
+pub const door_signature =
+  #"346faf2f550c5df3747dbb92df42492eab28b1fb130e7733068456ec1bbed868f4d3e9c7c2e2769dad5d59ed60f4c4e05842b9a52afa980806305928513beb09"
+
 pub const other_event_id =
   #"abababababababababababababababababababababababababababab"
 
@@ -47,6 +55,9 @@ pub const beneficiary_key =
 
 pub const platform_key =
   #"03030303030303030303030303030303030303030303030303030303"
+
+pub const admin_key =
+  #"05050505050505050505050505050505050505050505050505050505"
 
 pub const stranger_key =
   #"04040404040404040404040404040404040404040404040404040404"
@@ -91,13 +102,32 @@ pub fn free_event() -> EventDatum {
     revenue_fee_bps: 200,
     settle_delay,
     vesting_duration,
+    capacity: 10,
+    guests: [attendee_key],
+    reports: [],
     status: Active,
   }
 }
 
+/// No deposit: a no-show loses the ticket price.
 pub fn paid_event() -> EventDatum {
-  EventDatum { ..free_event(), deposit: 2 * ada, ticket_price: 40 * ada }
+  EventDatum { ..free_event(), deposit: 0, ticket_price: 40 * ada }
 }
+
+/// As it is created: nobody has registered yet.
+pub fn fresh(event: EventDatum) -> EventDatum {
+  EventDatum { ..event, guests: [] }
+}
+
+pub fn with_guests(
+  event: EventDatum,
+  guests: List<VerificationKeyHash>,
+) -> EventDatum {
+  EventDatum { ..event, guests }
+}
+
+/// The periods the tests deploy with: the public ones.
+pub const periods = event_record.public_periods
 
 pub fn with_status(event: EventDatum, status: EventStatus) -> EventDatum {
   EventDatum { ..event, status }
@@ -157,8 +187,31 @@ pub fn revenue_output(lovelace: Int, seat: OutputReference) -> Output {
   pay(
     from_script(vault_hash),
     from_lovelace(lovelace),
-    inline(RevenueDatum { event_id, seat }),
+    inline(RevenueDatum { event_id, seat, attendee: attendee() }),
   )
+}
+
+/// A wallet UTxO holding the badges of these guests, as a reference input.
+pub fn badge_input(index: Int, guests: List<VerificationKeyHash>) -> Input {
+  Input {
+    output_reference: ref(100 + index),
+    output: pay(
+      from_verification_key(stranger_key),
+      list.foldl(
+        guests,
+        from_lovelace(2 * ada),
+        fn(guest, value) {
+          assets.add(
+            value,
+            vault_hash,
+            event_record.badge_name(event_id, guest),
+            1,
+          )
+        },
+      ),
+      NoDatum,
+    ),
+  }
 }
 
 pub fn revenue_input(reference: OutputReference, lovelace: Int) -> Input {

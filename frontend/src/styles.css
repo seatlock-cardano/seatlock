@@ -1644,3 +1644,91 @@ button.icon {
     animation-duration: 0s !important;
   }
 }
+
+/* No proof, no money */
+img.cover {
+  object-fit: cover;
+}
+.pill.money-confirmed {
+  background: #dcf3e4;
+  color: #0b5a32;
+}
+.pill.money-refunding {
+  background: #fde4e3;
+  color: var(--red-text);
+}
+.pill[class*="money-"] {
+  width: auto;
+  border-radius: 14px;
+  white-space: normal;
+}
+.timeline {
+  display: grid;
+  gap: 10px;
+  padding-left: 22px;
+}
+.timeline li::marker {
+  color: var(--line);
+}
+.timeline .done {
+  color: var(--muted);
+}
+.timeline .now {
+  font-weight: 600;
+}
+.timeline .now::marker {
+  color: var(--blue);
+}
+.decisions {
+  display: grid;
+  gap: 20px;
+  padding: 0;
+  list-style: none;
+}
+.decisions .card {
+  display: grid;
+  gap: 14px;
+  padding: 24px;
+}
+.decisions .facts {
+  gap: 6px;
+}
+
+/* The way there */
+.where-map {
+  display: grid;
+  gap: 12px;
+}
+.map-note {
+  margin: 0;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: var(--tint);
+}
+.map-note.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.map-note p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+/* The door's screen: big enough to scan from a step away */
+.door-screen {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+}
+.door-screen .qr {
+  width: min(88vw, 62vh, 520px);
+}
+.map-steps .done {
+  color: var(--muted);
+  text-decoration: line-through;
+}

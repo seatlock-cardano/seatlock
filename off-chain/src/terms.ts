@@ -5,6 +5,7 @@ const HOUR = 3_600_000;
 /** What an organizer gets unless they choose otherwise. */
 export const DEFAULT_TERMS = {
   ticketPrice: 0n,
+  capacity: 60,
   forfeitFeeBps: 1000, // 10%
   revenueFeeBps: 200, // 2%
   settleDelay: 24 * HOUR,
@@ -13,6 +14,45 @@ export const DEFAULT_TERMS = {
 
 /** The least a deposit or a ticket price can be: 2 ADA. */
 export const MIN_LOVELACE = 2_000_000n;
+
+/** The most guests an event can take, so that confirming it fits in one transaction. */
+export const MAX_CAPACITY = 60;
+
+/** The share of registered guests who must check in for an event to confirm itself. */
+export const ATTENDANCE_BPS = 6_000;
+
+/**
+ * How long guests can report a problem after check-in closes, and how long the
+ * admin then has to decide, in milliseconds. Fixed when SeatLock is deployed.
+ */
+export type Periods = { reviewMs: number; decisionMs: number };
+
+/** The periods on public networks: 24 hours, then 7 days. */
+export const PUBLIC_PERIODS: Periods = { reviewMs: 24 * HOUR, decisionMs: 7 * 24 * HOUR };
+
+/** The last moment guests can report a problem. */
+export function reviewEnd(
+  terms: Pick<EventTerms, "claimDeadline">,
+  periods: Periods = PUBLIC_PERIODS,
+): number {
+  return terms.claimDeadline + periods.reviewMs;
+}
+
+/**
+ * The last moment an event can be confirmed. After it, an event that is still
+ * not confirmed refunds everyone.
+ */
+export function decisionEnd(
+  terms: Pick<EventTerms, "claimDeadline">,
+  periods: Periods = PUBLIC_PERIODS,
+): number {
+  return reviewEnd(terms, periods) + periods.decisionMs;
+}
+
+/** How many of `registered` guests must check in for the event to confirm itself. */
+export function attendanceNeeded(registered: number): number {
+  return Math.ceil((registered * ATTENDANCE_BPS) / 10_000);
+}
 
 const isHex = (value: string, bytes: number) =>
   new RegExp(`^[0-9a-f]{${bytes * 2}}$`).test(value);
@@ -42,10 +82,15 @@ export function termsProblems(terms: EventTerms): string[] {
     [isHex(terms.organizer, 28), "The organizer must be a 28-byte key hash."],
     [isHex(terms.beneficiary.hash, 28), "The beneficiary must be a 28-byte hash."],
     [isHex(terms.scannerKey, 32), "The scanner key must be a 32-byte public key."],
-    [terms.deposit >= MIN_LOVELACE, "The deposit must be at least 2 ADA."],
+    terms.ticketPrice === 0n
+      ? [terms.deposit >= MIN_LOVELACE, "The deposit must be at least 2 ADA."]
+      : [
+          terms.deposit === 0n && terms.ticketPrice >= MIN_LOVELACE,
+          "A paid event takes no deposit, and its ticket price must be at least 2 ADA.",
+        ],
     [
-      terms.ticketPrice === 0n || terms.ticketPrice >= MIN_LOVELACE,
-      "The ticket price must be 0 or at least 2 ADA.",
+      Number.isInteger(terms.capacity) && terms.capacity >= 1 && terms.capacity <= MAX_CAPACITY,
+      `An event can take 1 to ${MAX_CAPACITY} guests.`,
     ],
     [times.every(Number.isSafeInteger), "The event's times are not valid."],
     [terms.eventStart < terms.eventEnd, "The event must end after it starts."],

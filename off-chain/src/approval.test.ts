@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest";
 import {
   approvalMessage,
   badgeName,
+  doorMessage,
   newScannerKey,
   signApproval,
+  signDoorCode,
   verifyApproval,
 } from "./approval.js";
 
@@ -21,19 +23,25 @@ const SCANNER = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5
 const SIGNATURE =
   "e21cc6d16255a5629c34895cc8de0dd5dc69fd7bf7f62437449f73c0b0eb28b2" +
   "706de2041dbcfbd142e278c0ae0ff5dc295878d99d6313e88cfc8aebc7adc600";
+// The door code example in spec/seatlock.md.
+const DOOR_TIME = 1_060_000;
+const DOOR_SIGNATURE =
+  "346faf2f550c5df3747dbb92df42492eab28b1fb130e7733068456ec1bbed868" +
+  "f4d3e9c7c2e2769dad5d59ed60f4c4e05842b9a52afa980806305928513beb09";
 
 describe("check-in approvals", () => {
   it("match the specification's example", () => {
     expect(bytesToHex(ed25519.getPublicKey(hexToBytes(SECRET)))).toBe(SCANNER);
-    expect(approvalMessage(SUBJECT, true)).toBe(
+    expect(approvalMessage(SUBJECT)).toBe(
       `${"aa".repeat(28)}${"bb".repeat(28)}${"cc".repeat(32)}010301`,
     );
-    expect(signApproval(SECRET, SUBJECT, true)).toEqual({ signature: SIGNATURE, mintBadge: true });
-    expect(verifyApproval(SCANNER, SUBJECT, { signature: SIGNATURE, mintBadge: true })).toBe(true);
+    const approval = { kind: "seat" as const, signature: SIGNATURE };
+    expect(signApproval(SECRET, SUBJECT)).toEqual(approval);
+    expect(verifyApproval(SCANNER, SUBJECT, approval)).toBe(true);
   });
 
-  it("cannot be used to add a badge, or for another seat, attendee or event", () => {
-    const approval = { signature: SIGNATURE, mintBadge: true };
+  it("cannot be used for another seat, attendee or event", () => {
+    const approval = { kind: "seat" as const, signature: SIGNATURE };
     const others = [
       { ...SUBJECT, eventId: "ab".repeat(28) },
       { ...SUBJECT, attendeeKeyHash: "ab".repeat(28) },
@@ -41,19 +49,45 @@ describe("check-in approvals", () => {
       { ...SUBJECT, seat: { ...SUBJECT.seat, outputIndex: 1 } },
     ];
     for (const other of others) expect(verifyApproval(SCANNER, other, approval)).toBe(false);
-    expect(verifyApproval(SCANNER, SUBJECT, { ...approval, mintBadge: false })).toBe(false);
   });
 
   it("only count when signed by the event's scanner", () => {
-    const approval = signApproval(newScannerKey().secretKey, SUBJECT, true);
+    const approval = signApproval(newScannerKey().secretKey, SUBJECT);
     expect(verifyApproval(SCANNER, SUBJECT, approval)).toBe(false);
-    expect(verifyApproval(SCANNER, SUBJECT, { signature: "not hex", mintBadge: true })).toBe(false);
+    expect(verifyApproval(SCANNER, SUBJECT, { kind: "seat", signature: "not hex" })).toBe(false);
   });
 
   it("refuse a malformed subject", () => {
-    expect(() => approvalMessage({ ...SUBJECT, eventId: "aa" }, true)).toThrow(/Event id/);
+    expect(() => approvalMessage({ ...SUBJECT, eventId: "aa" })).toThrow(/Event id/);
     const seat = { ...SUBJECT.seat, outputIndex: 65536 };
-    expect(() => approvalMessage({ ...SUBJECT, seat }, true)).toThrow(/two bytes/);
+    expect(() => approvalMessage({ ...SUBJECT, seat })).toThrow(/two bytes/);
+  });
+});
+
+describe("door codes", () => {
+  it("match the specification's example", () => {
+    expect(doorMessage(SUBJECT.eventId, DOOR_TIME)).toBe(
+      `${"aa".repeat(28)}646f6f720000000000102ca0`,
+    );
+    const code = { kind: "door" as const, time: DOOR_TIME, signature: DOOR_SIGNATURE };
+    expect(signDoorCode(SECRET, SUBJECT.eventId, DOOR_TIME)).toEqual(code);
+  });
+
+  it("let in any guest of the event, but only at their time", () => {
+    const code = signDoorCode(SECRET, SUBJECT.eventId, DOOR_TIME);
+    expect(verifyApproval(SCANNER, SUBJECT, code)).toBe(true);
+    const anyone = { ...SUBJECT, attendeeKeyHash: "ab".repeat(28) };
+    expect(verifyApproval(SCANNER, anyone, code)).toBe(true);
+    expect(verifyApproval(SCANNER, SUBJECT, { ...code, time: DOOR_TIME + 1 })).toBe(false);
+    const other = { ...SUBJECT, eventId: "ab".repeat(28) };
+    expect(verifyApproval(SCANNER, other, code)).toBe(false);
+  });
+
+  it("are not seat approvals", () => {
+    const code = signDoorCode(SECRET, SUBJECT.eventId, DOOR_TIME);
+    expect(verifyApproval(SCANNER, SUBJECT, { kind: "seat", signature: code.signature })).toBe(
+      false,
+    );
   });
 });
 

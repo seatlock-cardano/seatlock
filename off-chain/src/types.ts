@@ -13,7 +13,11 @@ export type ChainProvider = IFetcher & ISubmitter;
 /** A transaction output's reference. */
 export type OutRef = { txHash: string; outputIndex: number };
 
-export type EventStatus = "active" | "cancelled";
+/**
+ * `active`: open, or waiting to be confirmed. `cancelled`: everyone can be
+ * refunded. `confirmed`: proven held; the organizer can be paid.
+ */
+export type EventStatus = "active" | "cancelled" | "confirmed";
 
 /**
  * An event's terms. Amounts are lovelace, times are POSIX milliseconds, and
@@ -28,11 +32,11 @@ export type EventTerms = {
   beneficiary: Credential;
   /** Ed25519 public key that signs check-in approvals. */
   scannerKey: string;
-  /** Returned to the attendee at check-in. */
+  /** Returned to the attendee at check-in. Free events only: 0 for paid ones. */
   deposit: bigint;
-  /** 0 for free events. */
+  /** 0 for free events. A no-show loses it. */
   ticketPrice: bigint;
-  /** Check-in opens and cancelling closes. */
+  /** Check-in opens. */
   eventStart: number;
   eventEnd: number;
   /** Check-in closes. */
@@ -45,11 +49,17 @@ export type EventTerms = {
   settleDelay: number;
   /** How long the payout takes to vest. */
   vestingDuration: number;
+  /** The most guests who can register, 1 to 60. */
+  capacity: number;
 };
 
 export type EventRecord = EventTerms & {
   /** The output spent to create the event. Proves the event id is genuine. */
   seed: OutRef;
+  /** Key hashes of the registered guests, newest first. One seat each. */
+  guests: string[];
+  /** Key hashes of the guests who reported a problem, newest first. */
+  reports: string[];
   status: EventStatus;
 };
 
@@ -59,6 +69,8 @@ export type SeatLockEvent = {
   eventId: string;
   record: EventRecord;
   utxo: UTxO;
+  /** The details UTxO, which carries what the organizer says about the event. */
+  info: UTxO | null;
 };
 
 /** One registration found on chain. */
@@ -72,8 +84,20 @@ export type Seat = {
   utxo: UTxO;
 };
 
-/** Ticket money waiting to be settled. */
-export type Revenue = { ref: OutRef; eventId: string; lovelace: bigint; utxo: UTxO };
+/** Ticket money waiting to be settled, or refunded to `attendee`. */
+export type Revenue = {
+  ref: OutRef;
+  eventId: string;
+  /** Who paid it, in bech32. */
+  attendee: string;
+  lovelace: bigint;
+  utxo: UTxO;
+};
 
-/** A door scanner's decision to check in a seat. */
-export type Approval = { signature: string; mintBadge: boolean };
+/**
+ * A door scanner's decision to let a guest in: it scanned their ticket, or the
+ * guest scanned the code the door showed at `time`.
+ */
+export type Approval =
+  | { kind: "seat"; signature: string }
+  | { kind: "door"; time: number; signature: string };

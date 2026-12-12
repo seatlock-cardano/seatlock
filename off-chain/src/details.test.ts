@@ -32,6 +32,13 @@ describe("event details", () => {
     const location = { lat: -22.9068, lon: -43.17, approximate: true };
     expect(roundTrip({ location, online: true })).toEqual({ location, online: true });
     expect(roundTrip({ location: { lat: 0, lon: 0 } })).toEqual({ location: { lat: 0, lon: 0 } });
+ 
+    // The event's picture, and whether badges show it.
+    const image = `https://images.example.com/${"p".repeat(200)}.jpg`;
+    expect(roundTrip({ image, badgeImage: true })).toEqual({ image, badgeImage: true });
+    expect(roundTrip({ image })).toEqual({ image });
+    // Badges cannot show a picture there is not.
+    expect(roundTrip({ badgeImage: true })).toEqual({});
   });
 
   it("never make a string over 64 bytes, nor cut a character", () => {
@@ -85,5 +92,7 @@ describe("event details", () => {
     expect(detailsProblems({ link: "https://example.com", capacity: 5 })).toEqual([]);
     expect(detailsProblems({ location: { lat: 91, lon: 0 } })).toHaveLength(1);
     expect(detailsProblems({ location: { lat: NaN, lon: 0 } })).toHaveLength(1);
+    expect(detailsProblems({ image: "javascript:alert(1)" })).toHaveLength(1);
+    expect(detailsProblems({ image: `https://example.com/${"x".repeat(300)}` })).toHaveLength(1);
   });
 });

@@ -9,15 +9,15 @@ import {
 } from "seatlock-off-chain";
 import { type FormEvent, useEffect, useState } from "react";
 
-import { Field, focusProblem } from "../components/form";
+import { Field, focusProblem, ImageFields } from "../components/form";
 import { LocationField } from "../components/location-field";
 import { Check, Copy, Qr, Share } from "../components/ui";
 import { useApp, useChain, useNow } from "../lib/app";
 import { download, fileName } from "../lib/calendar";
 import { type EventView, loadEvent } from "../lib/data";
 import { ada, duration, moment, plural, shorten, span } from "../lib/format";
-import { type Guard, text, webAddress, wholeNumber } from "../lib/input";
-import { phaseLabel, phaseOf } from "../lib/phase";
+import { type Guard, text, webAddress } from "../lib/input";
+import { attendanceNeeded, decisionEnd, moneyOf, phaseLabel, phaseOf, reviewEnd } from "../lib/phase";
 import { href, link } from "../lib/routes";
 import { doorKeys } from "../lib/door";
 import { draftOf } from "../lib/storage";
@@ -52,18 +52,20 @@ export function ManagePage({ eventId, isNew }: { eventId: string; isNew: boolean
 
 function Manage({ view, isNew }: { view: EventView; isNew: boolean }) {
   const now = useNow();
-  const { event, details, valid, revenue } = view;
+  const { event, valid, revenue } = view;
   const { record, eventId } = event;
   const phase = phaseOf(record, now);
+  const money = moneyOf(record, now);
   const isPaid = record.ticketPrice > 0n;
   const isOn = phase === "open" || phase === "checkin";
+  const isActive = record.status === "active";
   const stats: [string, string][] = [
-    [
-      phase === "open" ? "Seats reserved" : phase === "closed" ? "Didn’t come" : "Not checked in yet",
-      `${valid.length.toLocaleString()}${phase === "open" && details.capacity ? ` of ${details.capacity.toLocaleString()}` : ""}`,
-    ],
-    ["Held for guests", ada(seatPrice(record) * BigInt(valid.length))],
+    ["Guests", `${record.guests.length.toLocaleString()} of ${record.capacity.toLocaleString()}`],
   ];
+  if (phase !== "open") {
+    stats.push([phase === "checkin" ? "Not checked in yet" : "Didn’t come", valid.length.toLocaleString()]);
+  }
+  if (!isPaid) stats.push(["Deposits held", ada(seatPrice(record) * BigInt(valid.length))]);
   if (isPaid) stats.push(["Ticket money", ada(revenue.reduce((sum, r) => sum + r.lovelace, 0n))]);
 
   return (
@@ -97,14 +99,15 @@ function Manage({ view, isNew }: { view: EventView; isNew: boolean }) {
       </dl>
       <div className="panels">
         <div>
-          {phase === "closed" && <Collect view={view} />}
-          {isPaid && phase !== "cancelled" && <TicketMoney view={view} />}
+          {isActive && !isOn && <GettingPaid view={view} />}
+          {money === "confirmed" && <Collect view={view} />}
+          {money === "confirmed" && isPaid && <TicketMoney view={view} />}
           {phase === "checkin" && <Door view={view} />}
           {isOn && <Invite view={view} />}
           {phase === "open" && <Door view={view} />}
-          {phase === "cancelled" && (
+          {money === "refunding" && (
             <section className="panel">
-              <h2>Cancelled</h2>
+              <h2>{record.status === "cancelled" ? "Cancelled" : "Not confirmed in time"}</h2>
               <p>
                 Guests can get their money back from the event’s page. You can also send it to them
                 there.
@@ -115,22 +118,86 @@ function Manage({ view, isNew }: { view: EventView; isNew: boolean }) {
             </section>
           )}
         </div>
-        {isOn && (
+        {isActive && (
           <div>
-            <Guests view={view} />
-            {phase === "open" && (
-              <>
-                <EditDetails
-                  key={`${event.utxo.input.txHash}${Object.keys(details).length}`}
-                  view={view}
-                />
-                <Cancel view={view} />
-              </>
-            )}
+            {isOn && <Guests view={view} />}
+            <EditDetails
+              key={`${event.info?.input.txHash}${Object.keys(view.details).length}`}
+              view={view}
+            />
+            <Cancel view={view} />
           </div>
         )}
       </div>
     </main>
+  );
+}
+
+/**
+ * After check-in: the money waits for guests' reports, then the event
+ * confirms itself if 60% came and nobody reported a problem. Else the admin
+ * decides.
+ */
+function GettingPaid({ view: { event } }: { view: EventView }) {
+  const { run } = useApp();
+  const now = useNow();
+  const { record } = event;
+  const money = moneyOf(record, now);
+  const attendance = useChain(`attendance:${event.eventId}:${event.utxo.input.txHash}`, async (chain) =>
+    (await chain.seatlockFor().listAttendance(event)).length,
+  );
+  const needed = attendanceNeeded(record.guests.length);
+  const came = attendance.data;
+  const isEnough = came !== undefined && came >= needed;
+  const reported = record.reports.length > 0;
+  const needsAdmin = reported || (came !== undefined && !isEnough);
+  return (
+    <section className="panel">
+      <h2>Getting paid</h2>
+      <ol className="timeline">
+        <li className="done">Check-in closed {moment(record.claimDeadline)}.</li>
+        <li className={money === "review" ? "now" : "done"}>
+          Guests can report a problem until {moment(reviewEnd(record))}.
+        </li>
+        <li className={money === "deciding" ? "now" : undefined}>
+          Confirmed by {moment(decisionEnd(record))}, or everyone is refunded.
+        </li>
+      </ol>
+      <ul className="facts">
+        <li>
+          {came === undefined
+            ? "Counting badges…"
+            : `${came} of ${plural(record.guests.length, "guest")} checked in. ${needed} needed (60%).`}
+        </li>
+        <li>{reported ? `${plural(record.reports.length, "guest")} reported a problem.` : "No problems reported."}</li>
+      </ul>
+      {needsAdmin ? (
+        <p className="notice">
+          {reported ? "A guest reported a problem" : "Fewer than 60% of guests checked in"}, so the
+          SeatLock admin decides. Show that your event happened: add a note and photo link in the
+          details below. The admin approves or refunds everyone by {moment(decisionEnd(record))}.
+        </p>
+      ) : money === "review" ? (
+        <p>Nothing to do yet. Come back after {moment(reviewEnd(record))} to confirm the event.</p>
+      ) : (
+        money === "deciding" && (
+          <button
+            type="button"
+            className="primary"
+            disabled={!isEnough}
+            onClick={() =>
+              run(
+                "Confirming the event",
+                (chain, { api }) => chain.seatlockFor(api).confirm(event),
+                "Confirmed. You can now collect your money.",
+              )
+            }
+          >
+            Confirm the event and unlock my money
+          </button>
+        )
+      )}
+    </section>
   );
 }
 
@@ -188,8 +255,16 @@ function Door({ view: { event } }: { view: EventView }) {
             <a className="button primary" href={href.door(eventId)}>
               Open scanner
             </a>
+            <a className="button" href={href.screen(eventId)}>
+              Show door screen
+            </a>
             <Copy text={link(href.doorKey(eventId, key))}>Copy staff link</Copy>
           </div>
+          <p className="quiet">
+            The door screen shows a code that changes every 15 seconds. Guests scan it and confirm
+            with their own wallet: useful when the queue is long. Put it on a tablet or laptop at
+            the door. A photo of it stops working within two minutes.
+          </p>
           <p className="quiet">
             The staff link turns another device into a scanner. Open it on a second device now, so a
             lost phone doesn’t stop your event. Anyone who has it can check people in.
@@ -254,7 +329,14 @@ function Guests({ view: { event, valid } }: { view: EventView }) {
 }
 
 type Draft = {
-  form: { host: string; description: string; link: string; capacity: string; unlisted: boolean };
+  form: {
+    host: string;
+    description: string;
+    link: string;
+    image: string;
+    badgeImage: boolean;
+    unlisted: boolean;
+  };
   where: Where;
 };
 
@@ -268,7 +350,8 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
     host: details.host ?? "",
     description: details.description ?? "",
     link: details.link ?? "",
-    capacity: details.capacity?.toString() ?? "",
+    image: details.image ?? "",
+    badgeImage: details.badgeImage ?? false,
     unlisted: details.unlisted ?? false,
   };
   const [form, setForm] = useState(saved?.form ?? published);
@@ -288,24 +371,26 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
   const [tried, setTried] = useState(false);
   const save = (submission: FormEvent) => {
     submission.preventDefault();
-    let url = form.link.trim();
-    if (url && !/^[a-z]+:/i.test(url)) url = `https://${url}`;
+    const web = (typed: string) => {
+      const url = typed.trim();
+      return url && !/^[a-z]+:/i.test(url) ? `https://${url}` : url;
+    };
+    const url = web(form.link);
+    const image = web(form.image);
     const next: EventDetails = {
       ...details,
       host: form.host.trim() || undefined,
       description: form.description.trim() || undefined,
       ...whereDetails(where),
       link: url || undefined,
-      capacity: form.capacity.trim() ? Number(form.capacity) : undefined,
+      image: image || undefined,
+      badgeImage: (image && form.badgeImage) || undefined,
       unlisted: form.unlisted || undefined,
     };
     const found: typeof problems = {};
-    for (const field of ["host", "description", "link"] as const) {
+    for (const field of ["host", "description", "link", "image"] as const) {
       const [problem] = detailsProblems({ [field]: next[field] });
       if (problem) found[field] = problem;
-    }
-    if (detailsProblems({ capacity: next.capacity }).length > 0) {
-      found.capacity = "Enter 1 or more, or leave it empty.";
     }
     setProblems(found);
     setTried(true);
@@ -317,7 +402,7 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
     ).then((done) => done && close());
   };
   const field = (
-    id: "host" | "description" | "link" | "capacity",
+    id: "host" | "description" | "link" | "image",
     label: string,
     guard: Guard,
     more: Partial<Parameters<typeof Field>[0]> = {},
@@ -335,7 +420,10 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
   return (
     <section className="panel">
       <h2>Details</h2>
-      <p>Change the description, place or guest limit. The date, deposit and price are fixed.</p>
+      <p>
+        Change the description, place or picture. The date, price and guest limit are fixed. After
+        the event, add a note and photos here to show it happened.
+      </p>
       {!open ? (
         <button type="button" onClick={() => setOpen(true)}>
           Edit details
@@ -351,9 +439,14 @@ function EditDetails({ view: { event, details } }: { view: EventView }) {
           {field("link", "Web page", webAddress(DETAILS_LIMITS.link), {
             input: { inputMode: "url", placeholder: "https://" },
           })}
-          {field("capacity", "Guest limit", wholeNumber(), {
-            input: { inputMode: "numeric", placeholder: "No limit" },
-          })}
+          <ImageFields
+            image={field("image", "Picture of the event (link)", webAddress(DETAILS_LIMITS.image), {
+              input: { inputMode: "url", placeholder: "https://" },
+            })}
+            badgeImage={form.badgeImage}
+            setBadgeImage={(badgeImage) => setForm((f) => ({ ...f, badgeImage }))}
+            hasImage={form.image.trim() !== ""}
+          />
           <label className="checkbox">
             <input
               type="checkbox"
@@ -384,8 +477,8 @@ function Cancel({ view: { event } }: { view: EventView }) {
     <section className="panel">
       <h2>Cancel the event</h2>
       <p>
-        Not going ahead? Cancel here before it starts, so your guests get all their money back.
-        Telling them isn’t enough, and once it starts it’s too late.
+        Not going ahead, or it didn’t happen? Cancel here, so your guests get all their money back.
+        Telling them isn’t enough. You can cancel until the event is confirmed.
       </p>
       {confirming ? (
         <div className="notice">
@@ -427,7 +520,7 @@ function Collect({ view: { event, seats } }: { view: EventView }) {
   const batch = missed.slice(0, MAX_BATCH);
   return (
     <section className="panel">
-      <h2>Missed deposits</h2>
+      <h2>{event.record.ticketPrice > 0n ? "No-shows" : "Missed deposits"}</h2>
       {missed.length === 0 ? (
         <p>Nothing left to collect.</p>
       ) : (
@@ -497,3 +590,4 @@ function TicketMoney({ view: { event, revenue } }: { view: EventView }) {
     </section>
   );
 }
+

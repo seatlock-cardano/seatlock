@@ -26,13 +26,15 @@ import {
   type ValueInput,
 } from "@meshsdk/core";
 
-import { badgeName, verifyApproval } from "./approval.js";
+import { badgeName, DOOR_CODE_LIFE_MS, verifyApproval } from "./approval.js";
 import {
   decodeEvent,
+  decodeInfo,
   decodeVault,
   decodeVesting,
   eventRedeemer,
   eventToData,
+  infoToData,
   outRefToData,
   revenueToData,
   seatToData,
@@ -53,6 +55,7 @@ import {
   eventNftScript,
   eventScript,
   formatOutRef,
+  INFO_TOKEN_NAME,
   type ScriptWithHash,
   vaultScript,
 } from "./scripts.js";
@@ -63,7 +66,16 @@ import {
   type SettingsRef,
   settingsRefFor,
 } from "./settings.js";
-import { DEFAULT_TERMS, share, termsProblems } from "./terms.js";
+import {
+  attendanceNeeded,
+  DEFAULT_TERMS,
+  decisionEnd,
+  type Periods,
+  PUBLIC_PERIODS,
+  reviewEnd,
+  share,
+  termsProblems,
+} from "./terms.js";
 import type {
   Approval,
   ChainProvider,
@@ -82,6 +94,37 @@ import type {
  */
 const TTL_MS = 4 * 60_000;
 
+/** The picture on a badge when the event has none of its own. */
+export const DEFAULT_BADGE_IMAGE =
+  "https://raw.githubusercontent.com/seatlock-cardano/seatlock/master/brand/png/seatlock-app-icon-512.png";
+
+/** What a badge shows in a wallet. */
+export type BadgeLook = { name: string; image: string };
+
+/** How a badge looks: the event's picture if its organizer chose it, else SeatLock's. */
+export function badgeLook(event: SeatLockEvent, details: EventDetails): BadgeLook {
+  return {
+    // A token's name must fit one metadata string; an event's name always does.
+    name: event.record.name,
+    image: details.badgeImage && details.image ? details.image : DEFAULT_BADGE_IMAGE,
+  };
+}
+
+/** Text cut into metadata strings, which hold at most 64 bytes each. */
+function metadataText(text: string): string | string[] {
+  const parts: string[] = [];
+  let part = "";
+  for (const character of text) {
+    if (new TextEncoder().encode(part + character).length > 64) {
+      parts.push(part);
+      part = "";
+    }
+    part += character;
+  }
+  if (part) parts.push(part);
+  return parts.length === 1 ? parts[0]! : parts;
+}
+
 /** How long after vesting ends the organizer can recover an unclaimed payout. */
 const RECOVERY_DELAY_MS = 30 * 24 * 3_600_000;
 
@@ -93,10 +136,16 @@ export const MAX_BATCH = 8;
 
 /** One SeatLock installation. Public data, safe to commit and to ship to a browser. */
 export type Deployment = {
-  /** The Settings instance that can pause sweeps and settlements. */
+  /**
+   * The Settings instance that can pause sweeps and settlements. Its
+   * `authKeyHash` is also the admin who decides events that cannot confirm
+   * themselves.
+   */
   settings: SettingsDeployment;
   /** Receives the platform's fees. */
   feeAddress: string;
+  /** How long guests can report, then the admin decide. 24 hours and 7 days if left out. */
+  periods?: Periods;
 };
 
 /** What an organizer decides. Anything in `DEFAULT_TERMS` can be left out. */
@@ -140,27 +189,33 @@ export function seatPrice(terms: EventTerms): bigint {
 }
 
 /**
- * Whether a seat holds exactly what the event charges. Any other seat is not a
- * valid registration: do not count it. It can only be refunded.
+ * Whether a seat holds exactly what the event charges, for a guest on its list.
+ * Any other seat is not a valid registration: do not count it. It can only be
+ * refunded.
  */
-export function isWellFormed(seat: Seat, terms: EventTerms): boolean {
+export function isWellFormed(seat: Seat, record: EventRecord): boolean {
   return (
     seat.utxo.output.amount.length === 1 &&
-    lovelaceOf(seat.utxo) === seatPrice(terms) &&
-    !hasScript(seat.utxo)
+    lovelaceOf(seat.utxo) === seatPrice(record) &&
+    !hasScript(seat.utxo) &&
+    seat.attendeeKeyHash !== null &&
+    record.guests.includes(seat.attendeeKeyHash)
   );
 }
 
 /**
- * The event a UTxO holds, or null. Anyone can send a forged record to the event
- * script, with a token of their own in place of the NFT. A genuine one holds the
- * NFT that its seed gives.
+ * Whether an event's seats and ticket money go back to their attendees at
+ * `now`: it was cancelled, or it was not confirmed in time.
  */
-function readEvent(utxo: UTxO): SeatLockEvent | null {
-  const record = tryDecode(utxo.output.plutusData, decodeEvent);
-  if (record === null) return null;
-  const eventId = eventIdOf(record.seed);
-  return amountOf(utxo, eventId + EVENT_TOKEN_NAME) === 1n ? { eventId, record, utxo } : null;
+export function isRefundable(
+  record: EventRecord,
+  now: number,
+  periods: Periods = PUBLIC_PERIODS,
+): boolean {
+  return (
+    record.status === "cancelled" ||
+    (record.status === "active" && now > decisionEnd(record, periods))
+  );
 }
 
 function checkBatch(items: readonly unknown[], name: string): void {
@@ -185,6 +240,8 @@ export class SeatLock {
   /** Policy id of every badge. */
   readonly badgePolicyId: string;
   readonly settings: SettingsRef;
+  /** How long guests can report, then the admin decide. */
+  readonly periods: Periods;
 
   private readonly provider: ChainProvider;
   private readonly wallet?: TxWallet;
@@ -203,8 +260,9 @@ export class SeatLock {
     this.builder = new TxBuilder({ network, provider });
     this.networkId = this.builder.network.networkId === 1 ? 1 : 0;
     this.settings = settingsRefFor(deployment.settings, this.networkId);
-    this.event = eventScript();
-    this.vault = vaultScript(this.settings, deployment.feeAddress);
+    this.periods = deployment.periods ?? PUBLIC_PERIODS;
+    this.vault = vaultScript(this.settings, deployment.feeAddress, this.periods);
+    this.event = eventScript(this.vault.hash, deployment.settings.authKeyHash, this.periods);
     this.eventAddress = this.builder.scriptAddress(this.event.script);
     this.vaultAddress = this.builder.scriptAddress(this.vault.script);
     this.badgePolicyId = this.vault.hash;
@@ -224,32 +282,75 @@ export class SeatLock {
     return chainTime(this.provider);
   }
 
+  /** The admin's key hash: it decides events that cannot confirm themselves. */
+  get adminKeyHash(): string {
+    return this.deployment.settings.authKeyHash;
+  }
+
+  /** The last moment guests of this event can report a problem. */
+  reviewEnd(record: EventRecord): number {
+    return reviewEnd(record, this.periods);
+  }
+
+  /** The last moment this event can be confirmed; then everyone can be refunded. */
+  decisionEnd(record: EventRecord): number {
+    return decisionEnd(record, this.periods);
+  }
+
+  /** Whether this event's money goes back to its attendees at `now`. */
+  isRefundable(record: EventRecord, now: number): boolean {
+    return isRefundable(record, now, this.periods);
+  }
+
+  /** The id of the event created by spending `seed`. */
+  eventIdOf(seed: OutRef): string {
+    return eventIdOf(seed, this.event.hash);
+  }
+
   /** Find an event by its id, or null. Never returns a forged event. */
   async getEvent(eventId: string): Promise<SeatLockEvent | null> {
     if (!/^[0-9a-f]{56}$/.test(eventId)) return null;
-    const unit = eventId + EVENT_TOKEN_NAME;
-    const utxos = await this.provider.fetchAddressUTxOs(this.eventAddress, unit);
-    return utxos.map(readEvent).find((event) => event?.eventId === eventId) ?? null;
+    const [records, infos] = await Promise.all([
+      this.provider.fetchAddressUTxOs(this.eventAddress, eventId + EVENT_TOKEN_NAME),
+      this.provider.fetchAddressUTxOs(this.eventAddress, eventId + INFO_TOKEN_NAME),
+    ]);
+    return this.readEvents([...records, ...infos]).find((e) => e.eventId === eventId) ?? null;
   }
 
   /** Every event, whatever its status. Never returns a forged event. */
   async listEvents(): Promise<SeatLockEvent[]> {
-    const utxos = await this.provider.fetchAddressUTxOs(this.eventAddress);
-    return utxos.flatMap((utxo) => readEvent(utxo) ?? []);
+    return this.readEvents(await this.provider.fetchAddressUTxOs(this.eventAddress));
   }
 
   /** What each event's organizer says about it, by event id. */
   async readDetails(events: readonly SeatLockEvent[]): Promise<Map<string, EventDetails>> {
     const found = await fetchMetadata(
       this.provider,
-      events.map((event) => event.utxo.input.txHash),
+      events.flatMap((event) => event.info?.input.txHash ?? []),
     );
     return new Map(
-      events.map(({ eventId, utxo }) => [
+      events.map(({ eventId, info }) => [
         eventId,
-        detailsFromMetadata(eventId, found.get(utxo.input.txHash)),
+        info ? detailsFromMetadata(eventId, found.get(info.input.txHash)) : {},
       ]),
     );
+  }
+
+  /**
+   * The guests who hold their badge for an event: the attendance that confirms
+   * it. Each guest's badge is looked up on chain.
+   */
+  async listAttendance(event: SeatLockEvent): Promise<{ guest: string; utxo: UTxO }[]> {
+    const found: { guest: string; utxo: UTxO }[] = [];
+    const queue = event.record.guests.slice();
+    const work = async () => {
+      for (let guest = queue.pop(); guest !== undefined; guest = queue.pop()) {
+        const utxo = await this.findBadge(event.eventId, guest);
+        if (utxo) found.push({ guest, utxo });
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, work));
+    return found;
   }
 
   /**
@@ -287,14 +388,22 @@ export class SeatLock {
     return (await this.listAllSeats()).filter((seat) => seat.attendee === attendee);
   }
 
-  /** Ticket money of an event waiting to be settled, largest first. */
+  /** Ticket money of an event waiting to be settled or refunded, largest first. */
   async listRevenue(event: SeatLockEvent): Promise<Revenue[]> {
     return (await this.readVault())
       .flatMap(({ utxo, datum }) =>
         // A reference script makes a UTxO costly to spend. The vault never
         // makes one, so it is someone's nuisance.
         datum.kind === "revenue" && datum.eventId === event.eventId && !hasScript(utxo)
-          ? [{ ref: refOf(utxo), eventId: datum.eventId, lovelace: lovelaceOf(utxo), utxo }]
+          ? [
+              {
+                ref: refOf(utxo),
+                eventId: datum.eventId,
+                attendee: datum.attendee,
+                lovelace: lovelaceOf(utxo),
+                utxo,
+              },
+            ]
           : [],
       )
       .sort((a, b) => Number(b.lovelace - a.lovelace));
@@ -339,24 +448,31 @@ export class SeatLock {
       ...input,
       seed,
       organizer: keyHash,
+      guests: [],
+      reports: [],
       status: "active",
     };
     const problems = [...termsProblems(record), ...detailsProblems(details)];
     if (problems.length > 0) throw new Error(problems.join(" "));
 
-    const nft = eventNftScript(seed);
+    const nft = eventNftScript(seed, this.event.hash);
     const built = await this.builder.build(
       [
         spend.pubKey({ utxo: first }),
         mint.plutus({
           script: nft.script,
           redeemer: { data: mConStr0([]) },
-          assets: { [EVENT_TOKEN_NAME]: 1n },
+          assets: { [EVENT_TOKEN_NAME]: 1n, [INFO_TOKEN_NAME]: 1n },
         }),
         output({
           address: this.eventAddress,
           value: { [nft.hash + EVENT_TOKEN_NAME]: 1n },
           datum: inline(eventToData(record)),
+        }),
+        output({
+          address: this.eventAddress,
+          value: { [nft.hash + INFO_TOKEN_NAME]: 1n },
+          datum: inline(infoToData(keyHash)),
         }),
         this.detailsPart(nft.hash, details),
       ],
@@ -367,54 +483,156 @@ export class SeatLock {
 
   /** Replace the key that signs check-ins, for example if a scanner is lost. */
   async updateScanner(event: SeatLockEvent, scannerKey: string): Promise<BuiltTx> {
-    return this.updateEvent(
-      event,
-      eventRedeemer.updateScanner(scannerKey),
-      { ...event.record, scannerKey },
-      await this.currentDetails(event),
+    const { wallet, keyHash } = await this.payer();
+    this.checkActive(event);
+    const record = { ...event.record, scannerKey };
+    const problems = termsProblems(record);
+    if (problems.length > 0) throw new Error(problems.join(" "));
+    return this.builder.build(
+      [
+        this.spendRecord(event, eventRedeemer.updateScanner(scannerKey)),
+        await this.recordOutput(event, record),
+        guard.pubKey({ keyHash }),
+      ],
+      { payer: wallet },
     );
   }
 
   /**
-   * Replace what people are told about an event. It re-sets the same scanner
-   * key, which is the one change the event script allows that changes nothing.
-   *
-   * This moves the event's UTxO, so a check-in being sent at the same moment
-   * fails and has to be sent again.
+   * Replace what people are told about an event. It moves only the event's
+   * details UTxO, so it never collides with a registration.
    */
   async updateDetails(event: SeatLockEvent, details: EventDetails): Promise<BuiltTx> {
-    const { scannerKey } = event.record;
-    return this.updateEvent(
-      event,
-      eventRedeemer.updateScanner(scannerKey),
-      event.record,
-      details,
-    );
-  }
-
-  /** Cancel an event before it starts. Every seat can then be refunded. */
-  async cancelEvent(event: SeatLockEvent): Promise<BuiltTx> {
-    const now = await this.now();
-    if (now >= event.record.eventStart) {
-      throw new Error("An event cannot be cancelled once it has started.");
-    }
-    return this.updateEvent(
-      event,
-      eventRedeemer.cancel(),
-      { ...event.record, status: "cancelled" },
-      await this.currentDetails(event),
-      validity({ until: Math.min(event.record.eventStart, now + TTL_MS) }),
+    const { wallet, keyHash } = await this.payer();
+    const problems = detailsProblems(details);
+    if (problems.length > 0) throw new Error(problems.join(" "));
+    const { info } = event;
+    if (info === null) throw new Error("This event's details were not found on chain.");
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: info,
+          script: this.event.script,
+          redeemer: { data: eventRedeemer.updateDetails() },
+        }),
+        output({
+          address: this.eventAddress,
+          value: info.output.amount,
+          datum: inline(infoToData(event.record.organizer)),
+        }),
+        guard.pubKey({ keyHash }),
+        this.detailsPart(event.eventId, details),
+      ],
+      { payer: wallet },
     );
   }
 
   /**
-   * Forfeit no-shows' seats, after check-in closes. Rejected while the protocol
-   * is paused.
+   * Cancel an event, at any time until it is confirmed. Every seat and every
+   * ticket payment can then be refunded.
+   */
+  async cancelEvent(event: SeatLockEvent): Promise<BuiltTx> {
+    const { wallet, keyHash } = await this.payer();
+    this.checkActive(event);
+    return this.builder.build(
+      [
+        this.spendRecord(event, eventRedeemer.cancel()),
+        await this.recordOutput(event, { ...event.record, status: "cancelled" }),
+        guard.pubKey({ keyHash }),
+      ],
+      { payer: wallet },
+    );
+  }
+
+  /**
+   * Mark an event as held, once the review period is over, if at least 60% of
+   * its guests hold their badge and nobody reported a problem. Anyone can send
+   * it. The organizer can then be paid.
+   */
+  async confirm(event: SeatLockEvent): Promise<BuiltTx> {
+    const { wallet } = await this.payer();
+    const { record } = event;
+    this.checkActive(event);
+    const now = await this.now();
+    if (now <= this.reviewEnd(record)) {
+      throw new Error("Guests can still report a problem: try again once the review period ends.");
+    }
+    if (now > this.decisionEnd(record)) {
+      throw new Error("It is too late to confirm this event: its guests can be refunded.");
+    }
+    if (record.reports.length > 0) {
+      throw new Error("A guest reported a problem, so the SeatLock admin decides this event.");
+    }
+    const needed = attendanceNeeded(record.guests.length);
+    const shown = await this.listAttendance(event);
+    if (shown.length < needed) {
+      throw new Error(
+        `Only ${shown.length} of the ${needed} guests needed hold their badge, so the SeatLock admin decides this event.`,
+      );
+    }
+    const references = new Map(
+      shown.slice(0, needed).map(({ utxo }) => [formatOutRef(refOf(utxo)), utxo]),
+    );
+    return this.builder.build(
+      [
+        this.spendRecord(event, eventRedeemer.confirm()),
+        await this.recordOutput(event, { ...record, status: "confirmed" }),
+        [...references.values()].map((utxo) => referenceInput({ utxo })),
+        validity({
+          from: this.reviewEnd(record) + 1,
+          until: Math.min(this.decisionEnd(record), now + TTL_MS),
+        }),
+      ],
+      { payer: wallet },
+    );
+  }
+
+  /**
+   * The admin's decision on an event that could not confirm itself: `approve`
+   * confirms it (after the review period), anything else cancels it so that
+   * everyone is refunded. The wallet must be the admin's.
+   */
+  async decide(event: SeatLockEvent, approve: boolean): Promise<BuiltTx> {
+    const { wallet, keyHash } = await this.payer();
+    const { record } = event;
+    if (keyHash !== this.adminKeyHash) throw new Error("Only the SeatLock admin can decide.");
+    this.checkActive(event);
+    const now = await this.now();
+    if (approve && now <= this.reviewEnd(record)) {
+      throw new Error("An event can be approved only once the review period ends.");
+    }
+    if (approve && now > this.decisionEnd(record)) {
+      throw new Error("It is too late to approve this event: its guests can be refunded.");
+    }
+    return this.builder.build(
+      [
+        this.spendRecord(event, eventRedeemer.decide(approve)),
+        await this.recordOutput(event, {
+          ...record,
+          status: approve ? "confirmed" : "cancelled",
+        }),
+        guard.pubKey({ keyHash }),
+        approve &&
+          validity({
+            from: this.reviewEnd(record) + 1,
+            until: Math.min(this.decisionEnd(record), now + TTL_MS),
+          }),
+      ],
+      { payer: wallet },
+    );
+  }
+
+  /**
+   * Forfeit no-shows' seats, once the event is confirmed. Rejected while the
+   * protocol is paused.
    */
   async sweep(event: SeatLockEvent, seats: readonly Seat[]): Promise<BuiltTx> {
     checkBatch(seats, "seats");
     const { wallet, keyHash, changeAddress } = await this.payer();
     const { record } = event;
+    if (record.status !== "confirmed") {
+      throw new Error("No-shows can be swept only once the event is confirmed.");
+    }
     for (const seat of seats) this.checkSeat(event, seat);
     const total = seatPrice(record);
     const fee = share(total, record.forfeitFeeBps);
@@ -449,6 +667,9 @@ export class SeatLock {
     checkBatch(revenue, "revenue");
     const { wallet, keyHash } = await this.payer();
     const { record } = event;
+    if (record.status !== "confirmed") {
+      throw new Error("Ticket money can be paid out only once the event is confirmed.");
+    }
     // The validator compares these times with the transaction's exact start, and
     // a transaction can only start where a slot does.
     const startTime = this.builder.timeAt(
@@ -492,60 +713,128 @@ export class SeatLock {
 
   // ------------------------------------------------------------------ Attendee
 
-  /** Lock a seat for the connected wallet. */
+  /**
+   * Lock a seat for the connected wallet, and add it to the guest list. One seat
+   * per wallet. Two people registering at the same moment: one of them has to
+   * send again.
+   */
   async register(event: SeatLockEvent): Promise<BuiltTx> {
-    const { wallet, changeAddress } = await this.payer();
+    const { wallet, changeAddress, keyHash } = await this.payer();
     const { record } = event;
-    if (record.status !== "active") throw new Error("This event was cancelled.");
-    if ((await this.now()) >= record.claimDeadline) {
-      throw new Error("Check-in for this event has closed.");
-    }
+    this.checkActive(event);
+    const now = await this.now();
+    if (now >= record.claimDeadline) throw new Error("Check-in for this event has closed.");
+    if (record.guests.includes(keyHash)) throw new Error("This wallet already has a seat.");
+    if (record.guests.length >= record.capacity) throw new Error("This event is full.");
     return this.builder.build(
-      output({
-        address: this.vaultAddress,
-        value: { lovelace: seatPrice(record) },
-        datum: inline(seatToData(event.eventId, changeAddress)),
-      }),
+      [
+        this.spendRecord(event, eventRedeemer.register(keyHash)),
+        await this.recordOutput(event, { ...record, guests: [keyHash, ...record.guests] }),
+        output({
+          address: this.vaultAddress,
+          value: { lovelace: seatPrice(record) },
+          datum: inline(seatToData(event.eventId, changeAddress)),
+        }),
+        guard.pubKey({ keyHash }),
+        validity({ until: Math.min(record.claimDeadline, now + TTL_MS) }),
+      ],
       { payer: wallet },
     );
   }
 
   /**
-   * Check in with a scanner's approval: returns the deposit to the attendee,
-   * with a badge if approved. Anyone can submit it and pay the network fee.
+   * Tell the SeatLock admin something went wrong, as a guest, until 24 hours
+   * after check-in closes. The organizer is then paid only if the admin
+   * approves.
    */
-  async claim(event: SeatLockEvent, seat: Seat, approval: Approval): Promise<BuiltTx> {
-    const { wallet } = await this.payer();
+  async report(event: SeatLockEvent): Promise<BuiltTx> {
+    const { wallet, keyHash } = await this.payer();
+    const { record } = event;
+    this.checkActive(event);
+    if (!record.guests.includes(keyHash)) throw new Error("Only a guest can report a problem.");
+    if (record.reports.includes(keyHash)) throw new Error("You already reported this event.");
+    const now = await this.now();
+    if (now >= this.reviewEnd(record)) throw new Error("It is too late to report a problem.");
+    return this.builder.build(
+      [
+        this.spendRecord(event, eventRedeemer.report(keyHash)),
+        await this.recordOutput(event, { ...record, reports: [keyHash, ...record.reports] }),
+        guard.pubKey({ keyHash }),
+        validity({ until: Math.min(this.reviewEnd(record), now + TTL_MS) }),
+      ],
+      { payer: wallet },
+    );
+  }
+
+  /**
+   * Check in with the door's approval: returns the deposit to the attendee,
+   * with their badge, which proves they came. The attendee's own wallet must
+   * send it.
+   */
+  async claim(
+    event: SeatLockEvent,
+    seat: Seat,
+    approval: Approval,
+    look?: BadgeLook,
+  ): Promise<BuiltTx> {
+    const { wallet, keyHash } = await this.payer();
     const { record, eventId } = event;
     this.checkSeat(event, seat);
     const { attendeeKeyHash } = seat;
     if (attendeeKeyHash === null) throw new Error("A script address cannot check in.");
+    if (attendeeKeyHash !== keyHash) {
+      throw new Error("Check in with the wallet that holds the ticket.");
+    }
     const subject = { eventId, attendeeKeyHash, seat: seat.ref };
     if (!verifyApproval(record.scannerKey, subject, approval)) {
-      throw new Error("This approval was not signed by the event's scanner for this seat.");
+      throw new Error("This code was not made by the event's door scanner.");
     }
     const now = await this.now();
     if (now < record.eventStart) throw new Error("Check-in has not opened yet.");
     if (now >= record.claimDeadline) throw new Error("Check-in has closed.");
+    let window = { from: record.eventStart, until: Math.min(record.claimDeadline, now + TTL_MS) };
+    if (approval.kind === "door") {
+      const until = Math.min(record.claimDeadline, approval.time + DOOR_CODE_LIFE_MS);
+      if (now >= until) throw new Error("This door code has expired. Scan the door again.");
+      window = { from: Math.max(approval.time, record.eventStart), until };
+    }
 
     const badge = badgeName(eventId, attendeeKeyHash);
-    const value: ValueInput = { lovelace: record.deposit };
-    if (approval.mintBadge) value[this.badgePolicyId + badge] = 1n;
+    const { params } = await this.builder.chain();
+    const toAttendee = (lovelace: bigint) =>
+      output({
+        address: seat.attendee,
+        value: { lovelace, [this.badgePolicyId + badge]: 1n },
+        datum: inline(outRefToData(seat.ref)),
+      });
+    // A paid event has no deposit: the badge still needs ADA to travel with.
+    const least = minCoin(toAttendee(1_000_000n), params);
     return this.builder.build(
       [
         this.spendVault(seat.utxo, vaultRedeemer.claim(approval)),
-        output({ address: seat.attendee, value, datum: inline(outRefToData(seat.ref)) }),
+        toAttendee(record.deposit > least ? record.deposit : least),
         record.ticketPrice > 0n && this.revenueOutput(event, seat, record.ticketPrice),
-        approval.mintBadge &&
-          mint.plutus({
-            script: this.vault.script,
-            redeemer: { data: mConStr0([]) },
-            assets: { [badge]: 1n },
-          }),
+        mint.plutus({
+          script: this.vault.script,
+          redeemer: { data: mConStr0([]) },
+          assets: { [badge]: 1n },
+        }),
         referenceInput({ utxo: event.utxo }),
-        validity({
-          from: record.eventStart,
-          until: Math.min(record.claimDeadline, now + TTL_MS),
+        guard.pubKey({ keyHash }),
+        validity(window),
+        // How wallets show the badge (CIP-25, version 2).
+        metadata({
+          metadataLabel: 721,
+          value: {
+            [this.badgePolicyId]: {
+              [badge]: {
+                name: (look ?? badgeLook(event, {})).name.slice(0, 64),
+                image: metadataText((look ?? badgeLook(event, {})).image),
+                description: metadataText(`Attended ${record.name}. Proof of attendance by SeatLock.`),
+              },
+            },
+            version: 2,
+          },
         }),
       ],
       { payer: wallet },
@@ -553,29 +842,46 @@ export class SeatLock {
   }
 
   /**
-   * Return seats to their attendees, if the event was cancelled or the seats
-   * are malformed. Anyone can submit it; whoever does pays the network fee.
+   * Return seats and ticket money to their attendees: if the event was
+   * cancelled or never confirmed in time, or a seat is malformed. Anyone can
+   * submit it; whoever does pays the network fee.
    */
-  async refund(event: SeatLockEvent, seats: readonly Seat[]): Promise<BuiltTx> {
-    checkBatch(seats, "seats");
+  async refund(
+    event: SeatLockEvent,
+    seats: readonly Seat[],
+    revenue: readonly Revenue[] = [],
+  ): Promise<BuiltTx> {
+    checkBatch([...seats, ...revenue], "seats or ticket payments");
     const { wallet } = await this.payer();
+    const { record } = event;
+    const now = await this.now();
+    const refundable = this.isRefundable(record, now);
     for (const seat of seats) {
       this.checkEvent(event, seat);
-      if (event.record.status === "active" && isWellFormed(seat, event.record)) {
+      if (!refundable && isWellFormed(seat, record)) {
         throw new Error(`Seat ${formatOutRef(seat.ref)} cannot be refunded: the event is on.`);
       }
     }
+    for (const item of revenue) {
+      if (item.eventId !== event.eventId || !refundable) {
+        throw new Error(`Ticket payment ${formatOutRef(item.ref)} cannot be refunded.`);
+      }
+    }
+    const back = (utxo: UTxO, attendee: string) => [
+      this.spendVault(utxo, vaultRedeemer.refund()),
+      output({
+        address: attendee,
+        value: utxo.output.amount,
+        datum: inline(outRefToData(refOf(utxo))),
+      }),
+    ];
     return this.builder.build(
       [
-        seats.map((seat) => [
-          this.spendVault(seat.utxo, vaultRedeemer.refund()),
-          output({
-            address: seat.attendee,
-            value: seat.utxo.output.amount,
-            datum: inline(outRefToData(seat.ref)),
-          }),
-        ]),
+        seats.map((seat) => back(seat.utxo, seat.attendee)),
+        revenue.map((item) => back(item.utxo, item.attendee)),
         referenceInput({ utxo: event.utxo }),
+        // Not confirmed in time: the validator reads the time.
+        record.status === "active" && refundable && validity({ from: this.decisionEnd(record) + 1 }),
       ],
       { payer: wallet },
     );
@@ -618,9 +924,14 @@ export class SeatLock {
     }
   }
 
+  private checkActive(event: SeatLockEvent): void {
+    if (event.record.status === "cancelled") throw new Error("This event was cancelled.");
+    if (event.record.status === "confirmed") throw new Error("This event is already confirmed.");
+  }
+
   private checkSeat(event: SeatLockEvent, seat: Seat): void {
     this.checkEvent(event, seat);
-    if (event.record.status !== "active") throw new Error("This event was cancelled.");
+    if (event.record.status === "cancelled") throw new Error("This event was cancelled.");
     if (!isWellFormed(seat, event.record)) {
       throw new Error(
         `Seat ${formatOutRef(seat.ref)} does not hold what the event charges. It can only be refunded.`,
@@ -638,38 +949,66 @@ export class SeatLock {
     return referenceInput({ utxo });
   }
 
-  private async updateEvent(
-    event: SeatLockEvent,
-    redeemer: Data,
-    record: EventRecord,
-    details: EventDetails,
-    ...extra: PartEntry[]
-  ): Promise<BuiltTx> {
-    const { wallet, keyHash } = await this.payer();
-    const problems = [...termsProblems(record), ...detailsProblems(details)];
-    if (problems.length > 0) throw new Error(problems.join(" "));
-    return this.builder.build(
-      [
-        spend.plutus({
-          utxo: event.utxo,
-          script: this.event.script,
-          redeemer: { data: redeemer },
-        }),
-        output({
-          address: this.eventAddress,
-          value: event.utxo.output.amount,
-          datum: inline(eventToData(record)),
-        }),
-        guard.pubKey({ keyHash }),
-        this.detailsPart(event.eventId, details),
-        extra,
-      ],
-      { payer: wallet },
-    );
+  /**
+   * The events among the UTxOs at the event script, each with its details UTxO.
+   * Anyone can send a forged record there, with a token of their own in place
+   * of the NFT. A genuine one holds the NFT that its seed gives.
+   */
+  private readEvents(utxos: readonly UTxO[]): SeatLockEvent[] {
+    const infos = new Map<string, UTxO>();
+    for (const utxo of utxos) {
+      for (const { unit } of utxo.output.amount) {
+        if (unit.length === 56 + INFO_TOKEN_NAME.length && unit.endsWith(INFO_TOKEN_NAME)) {
+          if (tryDecode(utxo.output.plutusData, decodeInfo) !== null) {
+            infos.set(unit.slice(0, 56), utxo);
+          }
+        }
+      }
+    }
+    return utxos.flatMap((utxo) => {
+      const record = tryDecode(utxo.output.plutusData, decodeEvent);
+      if (record === null) return [];
+      const eventId = this.eventIdOf(record.seed);
+      if (amountOf(utxo, eventId + EVENT_TOKEN_NAME) !== 1n) return [];
+      return [{ eventId, record, utxo, info: infos.get(eventId) ?? null }];
+    });
   }
 
-  private async currentDetails(event: SeatLockEvent): Promise<EventDetails> {
-    return (await this.readDetails([event])).get(event.eventId) ?? {};
+  /** Where a guest's badge for an event is, or undefined. */
+  private async findBadge(eventId: string, guest: string): Promise<UTxO | undefined> {
+    const unit = this.badgePolicyId + badgeName(eventId, guest);
+    const holders = await this.provider.fetchAssetAddresses(unit);
+    for (const { address } of holders) {
+      const utxos = await this.provider.fetchAddressUTxOs(address, unit);
+      const utxo = utxos.find((u) => amountOf(u, unit) > 0n);
+      if (utxo) return utxo;
+    }
+    return undefined;
+  }
+
+  private spendRecord(event: SeatLockEvent, redeemer: Data): PartEntry {
+    return spend.plutus({ utxo: event.utxo, script: this.event.script, redeemer: { data: redeemer } });
+  }
+
+  /**
+   * The event's record, back at the event script with a new datum. A longer
+   * guest list needs more ADA to sit there: the sender adds it.
+   */
+  private async recordOutput(event: SeatLockEvent, record: EventRecord): Promise<PartEntry> {
+    const value: Record<string, bigint> = {};
+    for (const { unit, quantity } of event.utxo.output.amount) {
+      value[unit] = (value[unit] ?? 0n) + BigInt(quantity);
+    }
+    const part = (lovelace: bigint) =>
+      output({
+        address: this.eventAddress,
+        value: { ...value, lovelace },
+        datum: inline(eventToData(record)),
+      });
+    const { params } = await this.builder.chain();
+    const have = value.lovelace ?? 0n;
+    const least = minCoin(part(have), params);
+    return part(have > least ? have : least);
   }
 
   private detailsPart(eventId: string, details: EventDetails): PartEntry {
@@ -681,7 +1020,7 @@ export class SeatLock {
     return output({
       address: this.vaultAddress,
       value: { lovelace },
-      datum: inline(revenueToData(event.eventId, seat.ref)),
+      datum: inline(revenueToData(event.eventId, seat.ref, seat.attendee)),
     });
   }
 

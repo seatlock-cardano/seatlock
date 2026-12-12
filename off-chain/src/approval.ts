@@ -41,8 +41,11 @@ function fixed(hex: string, length: number, name: string): string {
   return hex;
 }
 
-/** The 91-byte approval message, in hex. */
-export function approvalMessage(subject: ApprovalSubject, mintBadge: boolean): string {
+/**
+ * The 91-byte approval message, in hex. Its last byte was a badge flag in v1;
+ * every check-in now mints a badge, so it is always 01.
+ */
+export function approvalMessage(subject: ApprovalSubject): string {
   const { outputIndex } = subject.seat;
   if (!Number.isInteger(outputIndex) || outputIndex < 0 || outputIndex > 0xffff) {
     throw new Error("Output index must fit in two bytes");
@@ -52,32 +55,51 @@ export function approvalMessage(subject: ApprovalSubject, mintBadge: boolean): s
     fixed(subject.attendeeKeyHash, 28, "Attendee key hash") +
     fixed(subject.seat.txHash, 32, "Transaction id") +
     outputIndex.toString(16).padStart(4, "0") +
-    (mintBadge ? "01" : "00")
+    "01"
   );
 }
 
-/**
- * Approve a seat's check-in. Pass `mintBadge: true` for an attendee's first
- * seat at the event, and false for any others.
- */
-export function signApproval(
-  secretKey: string,
-  subject: ApprovalSubject,
-  mintBadge: boolean,
-): Approval {
-  const message = hexToBytes(approvalMessage(subject, mintBadge));
-  return { signature: bytesToHex(ed25519.sign(message, hexToBytes(secretKey))), mintBadge };
+/** Let one seat in: the door scanned this guest's ticket. */
+export function signApproval(secretKey: string, subject: ApprovalSubject): Approval {
+  const message = hexToBytes(approvalMessage(subject));
+  return { kind: "seat", signature: bytesToHex(ed25519.sign(message, hexToBytes(secretKey))) };
 }
 
+/** How long a door code stays valid on chain: 2 minutes. */
+export const DOOR_CODE_LIFE_MS = 120_000;
+
+/** How often a door screen shows a new code: every 15 seconds. */
+export const DOOR_CODE_EVERY_MS = 15_000;
+
+/** The 40-byte door message for `time`, in hex. See "Door message" in the spec. */
+export function doorMessage(eventId: string, time: number): string {
+  if (!Number.isSafeInteger(time) || time < 0) throw new Error("A door code needs a time");
+  return fixed(eventId, 28, "Event id") + "646f6f72" + time.toString(16).padStart(16, "0");
+}
+
+/**
+ * The code a door screen shows at `time`. Any registered guest can check in
+ * with it, with their own wallet, for `DOOR_CODE_LIFE_MS`.
+ */
+export function signDoorCode(secretKey: string, eventId: string, time: number): Approval {
+  const message = hexToBytes(doorMessage(eventId, time));
+  return { kind: "door", time, signature: bytesToHex(ed25519.sign(message, hexToBytes(secretKey))) };
+}
+
+/** Whether the event's scanner made this approval, for this seat. */
 export function verifyApproval(
   scannerKey: string,
   subject: ApprovalSubject,
   approval: Approval,
 ): boolean {
   try {
+    const message =
+      approval.kind === "seat"
+        ? approvalMessage(subject)
+        : doorMessage(subject.eventId, approval.time);
     return ed25519.verify(
       hexToBytes(approval.signature),
-      hexToBytes(approvalMessage(subject, approval.mintBadge)),
+      hexToBytes(message),
       hexToBytes(scannerKey),
     );
   } catch {

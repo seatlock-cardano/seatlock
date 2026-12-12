@@ -7,7 +7,7 @@ import { explain } from "./errors";
 import { ada, duration, parseAda, plural, soon } from "./format";
 import { blur, distance, readPlace } from "./geo";
 import { bytesIn, decimal, text, webAddress, wholeNumber } from "./input";
-import { phaseOf } from "./phase";
+import { attendanceNeeded, moneyOf, phaseOf, setPeriods } from "./phase";
 import { href, parseRoute } from "./routes";
 import {
   isIn,
@@ -40,15 +40,26 @@ describe("routes", () => {
     expect(parseRoute(href.door(eventId))).toEqual({ page: "door", eventId });
     expect(parseRoute(href.ticket(eventId, seat))).toEqual({ page: "door", eventId, seat });
     expect(parseRoute(href.doorKey(eventId, key))).toEqual({ page: "door", eventId, doorKey: key });
-    for (const mintBadge of [true, false]) {
-      const approval = { signature: "01".repeat(64), mintBadge };
-      expect(parseRoute(href.claim(eventId, seat, approval))).toEqual({
-        page: "claim",
-        eventId,
-        seat,
-        approval,
-      });
-    }
+    const signature = "01".repeat(64);
+    const forSeat = { kind: "seat", signature } as const;
+    expect(parseRoute(href.claim(eventId, seat, forSeat))).toEqual({
+      page: "claim",
+      eventId,
+      seat,
+      approval: forSeat,
+    });
+    // Links from before every check-in gave a badge still work.
+    expect(parseRoute(`${href.claim(eventId, seat, forSeat)}/1`)).toEqual(
+      parseRoute(href.claim(eventId, seat, forSeat)),
+    );
+    const atDoor = { kind: "door", time: 1_797_000_000_000, signature } as const;
+    expect(parseRoute(href.checkIn(eventId, atDoor))).toEqual({
+      page: "claim",
+      eventId,
+      approval: atDoor,
+    });
+    expect(parseRoute(href.screen(eventId))).toEqual({ page: "screen", eventId });
+    expect(parseRoute(href.admin)).toEqual({ page: "admin" });
   });
 
   it("refuses broken links", () => {
@@ -60,7 +71,9 @@ describe("routes", () => {
       `#/door/${eventId}/${seat.txHash}`,
       `#/door/${eventId}/key/abc`,
       `#/claim/${eventId}/${seat.txHash}.0/${key}/1`,
-      `${href.claim(eventId, seat, { signature: "01".repeat(64), mintBadge: true })}1`,
+      `${href.claim(eventId, seat, { kind: "seat", signature: "01".repeat(64) })}1`,
+      `#/in/${eventId}/-5/${"01".repeat(64)}`,
+      `#/screen/${eventId}/x`,
     ]) {
       expect(parseRoute(hash), hash).toEqual({ page: "missing" });
     }
@@ -103,6 +116,21 @@ describe("phases", () => {
 
   it("stays cancelled", () => {
     expect(phaseOf({ ...record, status: "cancelled" }, 150)).toBe("cancelled");
+  });
+  it("holds the money, waits for reports, then decides", () => {
+    setPeriods({ reviewMs: 50, decisionMs: 100 });
+    expect(moneyOf(record, 199)).toBe("held");
+    expect(moneyOf(record, 200)).toBe("review");
+    expect(moneyOf(record, 250)).toBe("review");
+    expect(moneyOf(record, 251)).toBe("deciding");
+    expect(moneyOf(record, 350)).toBe("deciding");
+    expect(moneyOf(record, 351)).toBe("refunding");
+    expect(moneyOf({ ...record, status: "confirmed" }, 999)).toBe("confirmed");
+    expect(moneyOf({ ...record, status: "cancelled" }, 150)).toBe("refunding");
+  });
+
+  it("needs 60% of guests, rounded up", () => {
+    expect([0, 1, 2, 5, 10, 60].map(attendanceNeeded)).toEqual([0, 1, 2, 3, 6, 36]);
   });
 });
 

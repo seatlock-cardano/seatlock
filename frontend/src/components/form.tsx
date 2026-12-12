@@ -113,3 +113,31 @@ export function focusProblem(): void {
     document.querySelector<HTMLElement>("[aria-invalid=true]")?.focus(),
   );
 }
+
+/** A picture link, and whether badges show it. Used by the create and edit forms. */
+export function ImageFields({
+  image,
+  badgeImage,
+  setBadgeImage,
+  hasImage,
+}: {
+  image: ReactNode;
+  badgeImage: boolean;
+  setBadgeImage: (on: boolean) => void;
+  hasImage: boolean;
+}) {
+  return (
+    <>
+      {image}
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={hasImage && badgeImage}
+          disabled={!hasImage}
+          onChange={({ target }) => setBadgeImage(target.checked)}
+        />
+        Use this picture on guests’ badges, instead of the SeatLock logo
+      </label>
+    </>
+  );
+}
