@@ -8,14 +8,17 @@ for.
 
 | Area | What works |
 |---|---|
-| **Kinds of event** | Free with a deposit, or paid with a ticket price and a deposit |
+| **Kinds of event** | Free with a deposit, or paid with a ticket price |
 | **Visibility** | Public (listed), or unlisted (by link only) |
 | **Places** | In person with a map and directions, or online; search by city, country or distance, nearest first |
-| **Event page** | Description, host, place, web page, cover color, calendar file, share link |
-| **Guest limit** | Reservations stop in the app when it is reached, or when the event starts |
-| **Door** | Camera scanner on any phone or laptop, several devices, replaceable door key |
+| **Event page** | Description, host, place, web page, cover color or picture, calendar file, share link |
+| **Guest limit** | Up to 60 guests, kept by the contract; reservations stop when the event starts |
+| **Door** | Camera scanner on any phone or laptop, several devices, replaceable door key, or a door screen guests scan |
 | **Proof of attendance** | A badge NFT, made at check-in |
 | **Money** | Deposit returned at check-in, full refund if cancelled, ticket money released over time |
+| **No proof, no money** | The host is paid only after a 24-hour report window, with 60% of guests checked in, or an admin decision; otherwise everyone is refunded |
+| **Giving up a seat** | Full refund up to a day before the event, with a reason the host reads |
+| **Online** | Hosted at [seatlock.site](https://seatlock.site), on preprod |
 
 An unlisted event is hidden from the app's list, not secret: everything on
 Cardano can be read by anyone.
@@ -44,26 +47,24 @@ What we took from them:
 
 ## Next
 
-Small pieces, which need no change to the contracts:
+The [pitch](pitch.pdf) explains the order and why. Small pieces, which need no
+change to the contracts:
 
 1. **Reminders.** Email or messages before the event. Needs a small server, and
    guests' consent to hold their address.
-2. **A hosted app.** A public address, so phones can scan over HTTPS.
-3. **Organizer pages.** Past events and how many people came.
-4. **Cover pictures**, beside the cover colors.
+2. **Organizer pages.** Past events and how many people came.
+3. **Our own chain indexer**, so the app does not depend on one public API.
 
 Larger pieces, which need new contracts and so a new deployment:
 
 1. **Invite-only events.** The organizer approves each guest before they can
    reserve, with a waitlist when it is full.
-2. **Cancel a reservation.** All or part of the deposit back, up to a cut-off
-   the organizer sets.
-3. **Protection at paid events.** An organizer's bond and a minimum attendance,
-   so that someone who never holds the event cannot keep the ticket money. This
-   is the main [known limitation](../spec/seatlock.md#known-limitations-v1).
-4. **Guest limits kept by the contract**, not only by the app.
+2. **Independent judges** instead of one admin key, with a public process.
+3. **Host bonds**, so that a host who fakes check-ins has something to lose.
+4. **Large events.** Confirm in batches, to lift the 60-guest limit.
 5. **Several kinds of ticket**, such as early bird or student.
 6. **Deposits in a stablecoin**, which do not move with the price of ADA.
 
 Before mainnet: an independent audit of the contracts, and a first release of
-the contracts-library they build on.
+the contracts-library they build on. The [known limitations](../spec/seatlock.md#known-limitations)
+are listed in the specification.

@@ -35,7 +35,7 @@ seatlock/
 ├── blueprint/                  # CIP-57 Plutus blueprint (plutus.json lands here after on-chain build)
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
 ├── brand/                      # Logo kit, README banner and diagrams
-├── docs/                       # Roadmap
+├── docs/                       # Pitch (pitch.pdf) and roadmap
 ├── deploy/                     # Putting the web app online (nginx site + deploy script; not a component)
 └── README.md
 ```
