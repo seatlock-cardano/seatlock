@@ -36,6 +36,7 @@ seatlock/
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
 ├── brand/                      # Logo kit, README banner and diagrams
 ├── docs/                       # Roadmap
+├── deploy/                     # Putting the web app online (nginx site + deploy script; not a component)
 └── README.md
 ```
 
