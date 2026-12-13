@@ -33,3 +33,6 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Release files, made by deploy/package.sh
+/release/

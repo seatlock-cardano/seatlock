@@ -1,0 +1,16 @@
+# How GitHub groups the pull requests listed in a release's notes, by label.
+# The hand-written summary comes from CHANGELOG.md; see RELEASING.md.
+changelog:
+  exclude:
+    labels: [skip-changelog]
+  categories:
+    - title: New features
+      labels: [enhancement]
+    - title: Fixes
+      labels: [bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Other changes
+      labels: ["*"]

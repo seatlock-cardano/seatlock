@@ -11,7 +11,11 @@ that everything works before you change anything.
 2. If you change a validator or transaction, update [`spec/`](spec/) in the
    same pull request.
 3. Run `aiken fmt` in `on-chain/`, then `just build` and `just test`.
-4. Open a pull request. CI must pass before it is merged.
+4. Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) if people
+   using SeatLock would notice the change.
+5. Open a pull request. CI must pass before it is merged.
+
+Releases are made by maintainers: see [RELEASING.md](RELEASING.md).
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org):
 `feat:`, `fix:`, `docs:`, `test:`, `chore:`.

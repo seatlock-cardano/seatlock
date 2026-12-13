@@ -1,6 +1,6 @@
 {
   "name": "seatlock-off-chain",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "SeatLock transactions, as a library and a command line",
   "license": "Apache-2.0",
   "repository": {

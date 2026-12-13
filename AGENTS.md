@@ -36,7 +36,8 @@ seatlock/
 ├── spec/                       # Protocol specification (plain Markdown, not executed)
 ├── brand/                      # Logo kit, README banner and diagrams
 ├── docs/                       # Pitch (pitch.pdf) and roadmap
-├── deploy/                     # Putting the web app online (nginx site + deploy script; not a component)
+├── deploy/                     # Putting the web app online: release packing, deploy and rollback (not a component)
+├── CHANGELOG.md / RELEASING.md # What each release changed; how to release, deploy and go back
 └── README.md
 ```
 
