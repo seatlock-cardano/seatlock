@@ -70,7 +70,17 @@ function forward(url: string, headers: Record<string, string> = {}): ProxyOption
 export default defineConfig(({ mode }) => {
   const { config, proxy } = chain(mode);
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        // The page's own text, before the app runs: "ADA" on mainnet, "tADA" elsewhere.
+        name: "ada-unit",
+        transformIndexHtml: {
+          order: "pre",
+          handler: (html) => html.replaceAll("{{ADA}}", config.network === "mainnet" ? "ADA" : "tADA"),
+        },
+      },
+    ],
     define: {
       global: "globalThis",
       __CHAIN__: JSON.stringify(config),

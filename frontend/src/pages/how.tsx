@@ -1,4 +1,5 @@
 import { faucetUrl, network, networkName } from "../lib/chain";
+import { adaUnit } from "../lib/format";
 import { href } from "../lib/routes";
 
 const QUESTIONS: [string, string][] = [
@@ -47,7 +48,7 @@ const QUESTIONS: [string, string][] = [
 const PLANS: [string, string][] = [
   ["Invite-only events", "Approve each guest before they can reserve, with a waitlist when it’s full."],
   ["Reminders and feedback", "An optional email, for a reminder before the event and feedback after."],
-  ["Organizer bonds", "An organizer stakes ADA they lose if the event didn’t happen."],
+  ["Organizer bonds", `An organizer stakes ${adaUnit} they lose if the event didn’t happen.`],
   ["A wider panel of judges", "Several people, not one admin, decide the events that can’t prove themselves."],
   ["Picture uploads", "Upload an event picture instead of pasting a link."],
   ["Several kinds of ticket", "Early bird, VIP and student prices at one event."],
@@ -118,11 +119,11 @@ export function HowPage() {
           <a href="https://eternl.io" target="_blank" rel="noreferrer">
             Eternl
           </a>
-          , and some ADA.
+          , and some {adaUnit}.
           {network !== "mainnet" && (
             <>
               {" "}
-              SeatLock is on {networkName.toLowerCase()} for now, so the ADA is free and worth nothing.{" "}
+              SeatLock is on {networkName.toLowerCase()} for now, so the {adaUnit} is free and worth nothing.{" "}
               {faucetUrl && (
                 <a href={faucetUrl} target="_blank" rel="noreferrer">
                   Get some

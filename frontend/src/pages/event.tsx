@@ -23,7 +23,7 @@ import { calendarFile, download, fileName } from "../lib/calendar";
 import { faucetUrl } from "../lib/chain";
 import { type EventView, loadEvent } from "../lib/data";
 import { directionsUrl } from "../lib/geo";
-import { ada, clock, duration, moment, percent, plural, shorten, span } from "../lib/format";
+import { ada, adaUnit, clock, duration, moment, percent, plural, shorten, span } from "../lib/format";
 import { attendanceNeeded, decisionEnd, moneyOf, phaseLabel, phaseOf, reviewEnd } from "../lib/phase";
 import { href, link } from "../lib/routes";
 import { placeOf, townOf } from "../lib/where";
@@ -284,7 +284,7 @@ function Register({ event, isGuest }: RegisterProps) {
               network fee.{" "}
               {faucetUrl && (
                 <a href={faucetUrl} target="_blank" rel="noreferrer">
-                  Get free test ADA
+                  Get free {adaUnit}
                 </a>
               )}
             </p>
