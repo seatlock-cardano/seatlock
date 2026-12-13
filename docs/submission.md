@@ -83,6 +83,7 @@ single admin. See the [roadmap](roadmap.md).
 
 - Live app: https://seatlock.site
 - Code: https://github.com/seatlock-cardano/seatlock
+- Release submitted (v0.1.0): https://github.com/seatlock-cardano/seatlock/releases/tag/v0.1.0
 - Video (4 min): https://youtu.be/OtYemRcDA9k
 - Pitch: https://github.com/seatlock-cardano/seatlock/blob/master/docs/pitch.pdf
 - Specification: https://github.com/seatlock-cardano/seatlock/blob/master/spec/seatlock.md
