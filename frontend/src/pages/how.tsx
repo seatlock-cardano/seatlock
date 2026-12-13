@@ -52,7 +52,7 @@ const PLANS: [string, string][] = [
   ["A wider panel of judges", "Several people, not one admin, decide the events that can’t prove themselves."],
   ["Picture uploads", "Upload an event picture instead of pasting a link."],
   ["Several kinds of ticket", "Early bird, VIP and student prices at one event."],
-  ["Stablecoin prices", `Set a deposit that doesn’t move with the price of ${adaUnit}.`],
+  ["Stablecoin prices", "Set a deposit that doesn’t move with the price of ADA."],
   ["Organizer pages", "A profile with past events, so guests know who they’re booking with."],
 ];
 
