@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import react from "@vitejs/plugin-react";
@@ -67,8 +69,27 @@ function forward(url: string, headers: Record<string, string> = {}): ProxyOption
   };
 }
 
+/**
+ * Which build this is. A release sets SEATLOCK_VERSION to its tag (v0.1.0);
+ * otherwise it comes from git, and outside git from package.json.
+ */
+function release() {
+  const git = (...args: string[]) => {
+    try {
+      return execFileSync("git", args, { cwd: at("."), stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    } catch {
+      return "";
+    }
+  };
+  const { version: own } = JSON.parse(readFileSync(at("package.json"), "utf8")) as { version: string };
+  const version =
+    (process.env.SEATLOCK_VERSION ?? "").trim() || git("describe", "--tags", "--always", "--dirty") || `v${own}`;
+  return { version, commit: git("rev-parse", "HEAD") || null };
+}
+
 export default defineConfig(({ mode }) => {
   const { config, proxy } = chain(mode);
+  const build = release();
   return {
     plugins: [
       react(),
@@ -80,10 +101,23 @@ export default defineConfig(({ mode }) => {
           handler: (html) => html.replaceAll("{{ADA}}", config.network === "mainnet" ? "ADA" : "tADA"),
         },
       },
+      {
+        // /version.json says which build is online, for people and for deploy/deploy.sh.
+        name: "version-file",
+        apply: "build",
+        generateBundle() {
+          this.emitFile({
+            type: "asset",
+            fileName: "version.json",
+            source: `${JSON.stringify({ ...build, network: config.network, built: new Date().toISOString() }, null, 2)}\n`,
+          });
+        },
+      },
     ],
     define: {
       global: "globalThis",
       __CHAIN__: JSON.stringify(config),
+      __BUILD__: JSON.stringify(build),
     },
     resolve: {
       // What Mesh needs from Node.

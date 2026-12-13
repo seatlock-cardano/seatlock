@@ -88,6 +88,17 @@ class Safely extends Component<{ children: ReactNode }, { failed: boolean }> {
   }
 }
 
+const REPOSITORY = "https://github.com/seatlock-cardano/seatlock";
+
+/** The release this page was built from, linked to its notes; or the commit. */
+function BuildLink() {
+  const { version, commit } = __BUILD__;
+  if (/^v\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) {
+    return <a href={`${REPOSITORY}/releases/tag/${version}`}>{version}</a>;
+  }
+  return commit ? <a href={`${REPOSITORY}/commit/${commit}`}>{version}</a> : <span>{version}</span>;
+}
+
 export function App() {
   const hash = useHash();
   const route = useMemo(() => parseRoute(hash), [hash]);
@@ -117,7 +128,8 @@ export function App() {
         </p>
         <p>
           <a href={href.how}>How it works</a>
-          <a href="https://github.com/seatlock-cardano/seatlock">Source code</a>
+          <a href={REPOSITORY}>Source code</a>
+          <BuildLink />
         </p>
       </footer>
       <WalletDialog />
