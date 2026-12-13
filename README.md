@@ -39,8 +39,13 @@ and released according to what happens at the event.
 | What happens | Free event | Paid event |
 |---|---|---|
 | **Attendee checks in** | Deposit returned, plus a badge NFT | Deposit returned, plus a badge NFT; ticket price becomes revenue |
-| **Attendee does not show up** | Deposit goes to the organizer, minus a 10% platform fee | Deposit and ticket price become revenue |
-| **Event is cancelled** | Full refund | Full refund |
+| **Attendee does not show up** | Once the event is confirmed, deposit goes to the organizer, minus a 10% platform fee | Once the event is confirmed, deposit and ticket price become revenue |
+| **Guest gives up their seat a day ahead** | Full refund | Full refund |
+| **Event is cancelled, rejected or never confirmed** | Full refund | Full refund, and revenue goes back to guests |
+
+**No proof, no money.** The organizer is paid nothing until the event is
+confirmed: 24 hours after check-in closes, with at least 60% of guests checked
+in and no guest reporting a problem, or by an admin decision within 7 days.
 
 Revenue from a paid event is settled after a waiting period, 24 hours by default:
 2% goes to the platform, and the rest vests to the organizer, over 7 days by
